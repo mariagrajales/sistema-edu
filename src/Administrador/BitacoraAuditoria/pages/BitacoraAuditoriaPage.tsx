@@ -1,26 +1,137 @@
-import { AdministradorTemplate } from '../../shared/templates/AdministradorTemplate'
-import { ContextBarIntegridad } from '../molecules/ContextBarIntegridad'
-import { BitacoraHeader } from '../molecules/BitacoraHeader'
-import { BitacoraKpiGrid } from '../organisms/BitacoraKpiGrid'
-import { BitacoraTabla } from '../organisms/BitacoraTabla'
-import { useAdminNavigation } from '../../shared/hooks/useAdminNavigation'
+import { useState } from 'react'
+import { PaginaRol } from '../../../Portal/shared/templates/PaginaRol'
+import { auditEntriesApi, usersApi, type ApiAuditAction, type ApiAuditEntry } from '../../../utils/services/sigeanApi'
+import { etiquetasAccionAuditoria, etiquetasRol } from '../../../utils/services/etiquetas'
+import { formatearFechaHora } from '../../../utils/services/formato'
+import { useConsulta } from '../../../utils/ui/useConsulta'
+import { Boton, CampoSelect, CampoTexto, Encabezado, EstadoConsulta, Insignia, Panel, Tabla } from '../../../utils/ui/componentes'
+
+const TAMANO_PAGINA = 50
+
+interface Filtros {
+  from: string
+  to: string
+  userId: string
+  studentId: string
+  action: ApiAuditAction | ''
+}
+
+const filtrosVacios: Filtros = { from: '', to: '', userId: '', studentId: '', action: '' }
 
 export function BitacoraAuditoriaPage() {
-  const navegar = useAdminNavigation()
-  const noop = () => {}
+  const usuarios = useConsulta((signal) => usersApi.list(signal), [])
+  const [borrador, setBorrador] = useState<Filtros>(filtrosVacios)
+  const [filtros, setFiltros] = useState<Filtros>(filtrosVacios)
+  const [pagina, setPagina] = useState(0)
+
+  const historial = useConsulta(
+    (signal) =>
+      auditEntriesApi.search(
+        {
+          from: filtros.from || undefined,
+          to: filtros.to || undefined,
+          userId: filtros.userId ? Number(filtros.userId) : undefined,
+          studentId: filtros.studentId ? Number(filtros.studentId) : undefined,
+          action: filtros.action || undefined,
+          page: pagina,
+          size: TAMANO_PAGINA,
+        },
+        signal
+      ),
+    [filtros, pagina]
+  )
+
+  const total = historial.datos?.totalEntries ?? 0
+  const paginas = Math.max(1, Math.ceil(total / TAMANO_PAGINA))
 
   return (
-    <AdministradorTemplate vista='BITÁCORA DE ACCESOS Y SEGURIDAD' activeKey='bitacora' onNavigate={navegar} busqueda='' onBuscar={() => {}}>
-      <div className='mx-auto flex w-full max-w-[1600px] flex-col gap-6 px-4 py-6 text-base leading-normal sm:px-6 lg:px-8'>
-        <BitacoraHeader onFiltrarFechas={noop} onEventoCritico={noop} onExportar={noop} onActa={noop} />
-        <BitacoraKpiGrid />
-        <ContextBarIntegridad />
-        <BitacoraTabla />
-        <div className='flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--sa-field)] px-4 py-3 text-xs'>
-          <p>Resguardo de Registros por 5 Años conforme a normativas de auditoría de la Secretaría de Educación y LGDNNA (Ley General de los Derechos de Niñas, Niños y Adolescentes). Registros sellados con marca temporal RFC 3161.</p>
-          <button type='button' className='inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--sa-border)] px-3 text-xs font-semibold'>Certificado de Integridad</button>
-        </div>
-      </div>
-    </AdministradorTemplate>
+    <PaginaRol roleKey='administrador' vista='BITÁCORA DE ACCESOS' activeKey='bitacora'>
+      <Encabezado titulo='Bitácora de accesos' icono='file-text' descripcion='Historial de acciones registradas por el sistema.' />
+      <Panel titulo='Filtros'>
+        <form
+          className='grid grid-cols-1 gap-3 md:grid-cols-3 xl:grid-cols-6'
+          onSubmit={(e) => {
+            e.preventDefault()
+            setPagina(0)
+            setFiltros(borrador)
+          }}
+        >
+          <CampoTexto etiqueta='Desde' type='date' value={borrador.from} onChange={(e) => setBorrador({ ...borrador, from: e.target.value })} />
+          <CampoTexto etiqueta='Hasta' type='date' value={borrador.to} onChange={(e) => setBorrador({ ...borrador, to: e.target.value })} />
+          <CampoSelect etiqueta='Usuario' value={borrador.userId} onChange={(e) => setBorrador({ ...borrador, userId: e.target.value })}>
+            <option value=''>Todos</option>
+            {(usuarios.datos ?? []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.fullName ?? u.username}
+              </option>
+            ))}
+          </CampoSelect>
+          <CampoTexto etiqueta='ID de alumno' inputMode='numeric' value={borrador.studentId} onChange={(e) => setBorrador({ ...borrador, studentId: e.target.value.replace(/\D/g, '') })} />
+          <CampoSelect etiqueta='Acción' value={borrador.action} onChange={(e) => setBorrador({ ...borrador, action: e.target.value as ApiAuditAction | '' })}>
+            <option value=''>Todas</option>
+            {(Object.keys(etiquetasAccionAuditoria) as ApiAuditAction[]).map((a) => (
+              <option key={a} value={a}>
+                {etiquetasAccionAuditoria[a]}
+              </option>
+            ))}
+          </CampoSelect>
+          <div className='flex items-end gap-2'>
+            <Boton type='submit' icono='search'>
+              Filtrar
+            </Boton>
+            <Boton
+              variante='secundario'
+              onClick={() => {
+                setBorrador(filtrosVacios)
+                setFiltros(filtrosVacios)
+                setPagina(0)
+              }}
+            >
+              Limpiar
+            </Boton>
+          </div>
+        </form>
+      </Panel>
+      <Panel titulo={`Registros (${total})`}>
+        <EstadoConsulta cargando={historial.cargando} error={historial.error} onReintentar={historial.recargar} />
+        {!historial.cargando && !historial.error ? (
+          <>
+            <Tabla
+              columnas={[
+                { titulo: 'Fecha', celda: (e: ApiAuditEntry) => formatearFechaHora(e.occurredAt) },
+                { titulo: 'Usuario', celda: (e: ApiAuditEntry) => e.userFullName ?? (e.userId ? `#${e.userId}` : '—') },
+                { titulo: 'Rol', celda: (e: ApiAuditEntry) => (e.userRole ? etiquetasRol[e.userRole] : '—') },
+                {
+                  titulo: 'Acción',
+                  celda: (e: ApiAuditEntry) => (
+                    <Insignia tono={e.action === 'DENIED_ACCESS' ? 'rojo' : e.action === 'DELETE' ? 'ambar' : 'azul'}>
+                      {etiquetasAccionAuditoria[e.action] ?? e.action}
+                    </Insignia>
+                  ),
+                },
+                { titulo: 'Recurso', celda: (e: ApiAuditEntry) => <code className='text-xs'>{`${e.httpMethod} ${e.resourcePath}`}</code> },
+                { titulo: 'Alumno', celda: (e: ApiAuditEntry) => e.studentId ?? '—' },
+              ]}
+              filas={historial.datos?.entries ?? []}
+              clave={(e) => e.id}
+              vacio='No hay registros con esos filtros.'
+            />
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <span className='text-sm text-[var(--sa-muted)]'>
+                Página {pagina + 1} de {paginas}
+              </span>
+              <div className='flex gap-2'>
+                <Boton variante='secundario' icono='chevron-left' disabled={pagina === 0} onClick={() => setPagina((p) => p - 1)}>
+                  Anterior
+                </Boton>
+                <Boton variante='secundario' disabled={pagina + 1 >= paginas} onClick={() => setPagina((p) => p + 1)}>
+                  Siguiente
+                </Boton>
+              </div>
+            </div>
+          </>
+        ) : null}
+      </Panel>
+    </PaginaRol>
   )
 }

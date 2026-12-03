@@ -3,7 +3,7 @@ import type { SidebarItem } from '../types'
 
 export const app = {
   name: 'NexusEdu',
-  portal: 'PORTAL DOCENTE SENIOR',
+  portal: 'PORTAL DOCENTE',
 } as const
 
 export const navItems: SidebarItem[] = [
@@ -12,6 +12,9 @@ export const navItems: SidebarItem[] = [
   { id: 'bitacora', label: 'Bitácora de Aula', icon: 'clipboard' },
   { id: 'observacion', label: 'Registrar Observación', icon: 'pen' },
   { id: 'canalizaciones', label: 'Canalizaciones', icon: 'link' },
+  { id: 'citas', label: 'Citas con Psicología', icon: 'calendar' },
+  { id: 'pases', label: 'Pases Sensoriales', icon: 'walk' },
+  { id: 'linea-tiempo', label: 'Línea de Tiempo', icon: 'history' },
   { id: 'contacto', label: 'Contacto Directo SEE', icon: 'phone' },
 ]
 

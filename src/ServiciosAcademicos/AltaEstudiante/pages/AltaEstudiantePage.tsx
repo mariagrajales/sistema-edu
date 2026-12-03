@@ -1,730 +1,523 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Icon } from '../../../utils/atoms/Icon'
-import { roles } from '../../../Portal/shared/constants/roles'
-import type { SidebarKey } from '../../../Portal/shared/types'
-import { ServiciosAcademicosTemplate } from '../../shared/templates/ServiciosAcademicosTemplate'
-import { estudiantes as estudiantesBase } from '../../PadronGeneral/constants/padronData'
-import { AltaStepper } from '../organisms/AltaStepper'
-import { CabeceraPaso, EncabezadoAlta, BarraProgresoAlta } from '../organisms/EncabezadosAlta'
-import { Paso1Identificacion } from '../organisms/Paso1Identificacion'
-import { Paso2FamiliaSalud } from '../organisms/Paso2FamiliaSalud'
-import { Paso3Diagnostico } from '../organisms/Paso3Diagnostico'
+import { useEffect, useMemo, useState } from 'react'
+import { PaginaRol } from '../../../Portal/shared/templates/PaginaRol'
 import {
-  DialogoConfirmacion,
-  DialogoSalida,
-} from '../organisms/DialogosAlta'
-import { ExitoAlta, ComprobanteAlta } from '../organisms/ExitoAlta'
-import { AvisoErrores, AvisoInfo } from '../molecules/RetroalimentacionAlta'
-import { BotonTexto } from '../molecules/AccionesAlta'
-import { altaConfig } from '../constants/altaConfig'
+  enrollmentsApi,
+  studentsApi,
+  type ApiDiagnosisStatus,
+  type ApiEnrollmentDraft,
+  type ApiGuardian,
+  type ApiMedicalService,
+  type ApiRelationship,
+} from '../../../utils/services/sigeanApi'
+import { obtenerCatalogos, obtenerCondiciones, obtenerPersonalTecnico, etiquetaGrado, etiquetaGrupo } from '../../../utils/services/catalogosApi'
 import {
-  dialogosAlta,
-  erroresAlta,
-  textosPaso2,
-  textosPaso3,
-} from '../constants/altaContent'
-import {
-  crearBorrador,
-  crearResumenRegistro,
-  finalizarAlta,
-  guardarBorrador,
-  obtenerBorrador,
-} from '../services/altaRepository'
-import { renapoService } from '../services/renapoService'
-import { registrarEstudianteApi } from '../services/altaApi'
+  etiquetasEstadoDiagnostico,
+  etiquetasParentesco,
+  etiquetasRequisitoAlta,
+  etiquetasServicioMedico,
+  etiquetasTurno,
+} from '../../../utils/services/etiquetas'
+import { formatearFechaHora } from '../../../utils/services/formato'
 import { ApiError } from '../../../utils/services/apiClient'
-import { useEstudiantesAlta } from '../hooks/useEstudiantesAlta'
-import {
-  idCampo,
-  primerPasoConError,
-  validarAlta,
-  validarPaso,
-} from '../validation/altaSchema'
-import type {
-  AltaBorrador,
-  ErrorAlta,
-  RegistroAltaResultado,
-  ResumenRegistro,
-} from '../types'
+import { useAccion, useConsulta } from '../../../utils/ui/useConsulta'
+import { useAlumnoHash } from '../../../utils/ui/hash'
+import { Aviso, Boton, CampoArea, CampoSelect, CampoTexto, Casilla, Encabezado, EstadoConsulta, Insignia, Panel, Pestanas, Tabla } from '../../../utils/ui/componentes'
+import { ChecklistIngreso } from '../../shared/organisms/ChecklistIngreso'
 
-type Paso = 1 | 2 | 3
+type Paso = '1' | '2' | '3' | '4'
 
-interface RutaAlta {
-  id?: string
-  paso: Paso
-  explicito: boolean
-}
-
-const HASH_ALTA = '#servicios-academicos/alta'
-
-function leerRutaAlta(): RutaAlta {
-  const hash = window.location.hash.replace('#', '')
-  const [ruta, consulta = ''] = hash.split('?')
-  const segmentos = ruta.split('/')
-  if (segmentos[0] !== 'servicios-academicos' || segmentos[1] !== 'alta') {
-    return { paso: 1, explicito: false }
-  }
-  const id = segmentos[2] ? decodeURIComponent(segmentos[2]) : undefined
-  const parametros = new URLSearchParams(consulta)
-  const valor = Number(parametros.get('paso'))
-  const paso = valor === 2 || valor === 3 || valor === 1 ? (valor as Paso) : 1
-  return { id, paso, explicito: parametros.has('paso') }
-}
-
-function horaActual(): string {
-  return new Date().toLocaleTimeString('es-MX', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-function nombreEstudiante(draft: AltaBorrador): string {
-  return [
-    draft.identificacion.nombres,
-    draft.identificacion.apellidoPaterno,
-    draft.identificacion.apellidoMaterno,
-  ]
-    .filter(Boolean)
-    .join(' ')
-}
-
-function erroresVerificacionCurp(draft: AltaBorrador): ErrorAlta[] {
-  if (draft.identificacion.curp.length !== 18) return []
-  if (draft.identificacion.curpVerificada.estatus === 'certificada') return []
-  return [
-    {
-      campo: 'identificacion.curp',
-      mensaje: erroresAlta.curpSinVerificar,
-      paso: 1,
-    },
-  ]
-}
+const CURP_REGEX = /^[A-Z]{4}[0-9]{6}[HMX][A-Z]{5}[A-Z0-9][0-9]$/
 
 export function AltaEstudiantePage() {
-  const { estudiantes: estudiantesAlta } = useEstudiantesAlta()
-  const [draft, setDraft] = useState<AltaBorrador | null>(null)
-  const draftRef = useRef<AltaBorrador | null>(null)
-  const versionRef = useRef(0)
-  const colaGuardadoRef = useRef<Promise<boolean>>(Promise.resolve(true))
-  const guardandoContadorRef = useRef(0)
-  const sucioRef = useRef(false)
-  const iniciadoRef = useRef(false)
-  const saliendoRef = useRef(false)
-  const [paso, setPaso] = useState<Paso>(1)
-  const [completados, setCompletados] = useState<number[]>([])
-  const [errores, setErrores] = useState<ErrorAlta[]>([])
-  const [cargando, setCargando] = useState(true)
-  const [errorCarga, setErrorCarga] = useState<string | null>(null)
-  const [verificando, setVerificando] = useState(false)
-  const [guardando, setGuardando] = useState(false)
-  const [guardadoMensaje, setGuardadoMensaje] = useState<string>()
-  const [sucio, setSucio] = useState(false)
-  const [errorGuardado, setErrorGuardado] = useState<string | null>(null)
-  const [salidaPendiente, setSalidaPendiente] = useState<(() => void) | null>(null)
-  const [errorSalida, setErrorSalida] = useState<string | null>(null)
-  const [confirmarDialogo, setConfirmarDialogo] = useState(false)
-  const [registrando, setRegistrando] = useState(false)
-  const [errorRegistro, setErrorRegistro] = useState<string | null>(null)
-  const [resultado, setResultado] = useState<RegistroAltaResultado | null>(null)
-  const [resumenFinal, setResumenFinal] = useState<ResumenRegistro | null>(null)
-  const [intentoCarga, setIntentoCarga] = useState(0)
-
-  const marcarSucio = useCallback((valor: boolean) => {
-    sucioRef.current = valor
-    setSucio(valor)
-  }, [])
-
-  useEffect(() => {
-    if (iniciadoRef.current) return
-    iniciadoRef.current = true
-    const iniciar = async () => {
-      setCargando(true)
-      setErrorCarga(null)
-      try {
-        const ruta = leerRutaAlta()
-        let borrador = ruta.id ? await obtenerBorrador(ruta.id) : null
-        if (!borrador) borrador = await crearBorrador()
-        const completadosGuardados = borrador.pasosCompletados ?? []
-        const solicitado = ruta.explicito ? ruta.paso : borrador.pasoActual
-        const pasoInicial = Math.min(Math.max(1, solicitado), 3) as Paso
-        draftRef.current = borrador
-        setDraft(borrador)
-        setCompletados(completadosGuardados)
-        setPaso(pasoInicial)
-        setGuardadoMensaje(`Borrador cargado · ${horaActual()}`)
-        marcarSucio(false)
-      } catch {
-        setErrorCarga('No fue posible cargar el borrador del alta. Reintente la operación.')
-      } finally {
-        setCargando(false)
-      }
-    }
-    void iniciar()
-  }, [intentoCarga, marcarSucio])
-
-  useEffect(() => {
-    if (!draft || saliendoRef.current) return
-    const hash = `${HASH_ALTA}/${draft.id}?paso=${paso}`
-    if (window.location.hash !== hash) {
-      window.history.replaceState(null, '', hash)
-    }
-  }, [draft, paso])
-
-  useEffect(() => {
-    if (!draft || cargando) return
-    const temporizador = window.setTimeout(() => {
-      const titulo = document.getElementById(
-        paso === 1 ? 'alta-titulo-vista' : 'alta-titulo-paso'
-      )
-      titulo?.focus()
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }, 50)
-    return () => window.clearTimeout(temporizador)
-  }, [paso, cargando, draft])
-
-  useEffect(() => {
-    if (!sucio) return
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [sucio])
-
-  const persistir = useCallback(
-    (borrador: AltaBorrador, mensaje: string): Promise<boolean> => {
-      const version = versionRef.current
-      guardandoContadorRef.current += 1
-      setGuardando(true)
-      setErrorGuardado(null)
-      const tarea = colaGuardadoRef.current
-        .catch(() => false)
-        .then(async () => {
-          try {
-            const guardado = await guardarBorrador(borrador)
-            if (versionRef.current === version) {
-              draftRef.current = guardado
-              setDraft(guardado)
-              marcarSucio(false)
-              setGuardadoMensaje(`${mensaje} · ${horaActual()}`)
-            }
-            return true
-          } catch {
-            setErrorGuardado(
-              'No fue posible guardar el borrador. Verifique el almacenamiento del navegador e intente nuevamente.'
-            )
-            marcarSucio(true)
-            return false
-          }
-        })
-        .finally(() => {
-          guardandoContadorRef.current -= 1
-          if (guardandoContadorRef.current === 0) setGuardando(false)
-        })
-      colaGuardadoRef.current = tarea
-      return tarea
-    },
-    [marcarSucio]
-  )
-
-  useEffect(() => {
-    if (!sucio) return
-    const temporizador = window.setInterval(() => {
-      const actual = draftRef.current
-      if (actual) void persistir(actual, dialogosAlta.autoguardado)
-    }, altaConfig.autoguardadoMs)
-    return () => window.clearInterval(temporizador)
-  }, [sucio, persistir])
-
-  useEffect(() => {
-    if (errores.length === 0) return
-    const temporizador = window.setTimeout(() => {
-      enfocarCampo(errores[0].campo)
-    }, 90)
-    return () => window.clearTimeout(temporizador)
-  }, [errores])
-
-  const duplicado = useMemo(() => {
-    const curp = draft?.identificacion.curp
-    if (!curp || curp.length !== 18) return undefined
-    const encontrado = [...estudiantesAlta, ...estudiantesBase].find(
-      (estudiante) => estudiante.curp === curp
-    )
-    if (!encontrado) return undefined
-    return {
-      id: encontrado.id,
-      nombre: `${encontrado.nombre} ${encontrado.apellidos}`.trim(),
-      matricula: encontrado.matricula,
-    }
-  }, [draft?.identificacion.curp, estudiantesAlta])
-
-  const actualizar = useCallback(
-    (mutador: (actual: AltaBorrador) => AltaBorrador) => {
-      const actual = draftRef.current
-      if (!actual) return
-      const siguiente = mutador(actual)
-      versionRef.current += 1
-      draftRef.current = siguiente
-      setDraft(siguiente)
-      setErrores([])
-      setErrorGuardado(null)
-      marcarSucio(true)
-      setGuardadoMensaje(undefined)
-    },
-    [marcarSucio]
-  )
-
-  const verificarCurp = async () => {
-    const actual = draftRef.current
-    if (!actual) return
-    const curp = actual.identificacion.curp
-    if (curp.length !== 18) return
-    setVerificando(true)
-    const respuesta = await renapoService.verify(curp)
-    const vigente = draftRef.current
-    if (!vigente || vigente.identificacion.curp !== curp) {
-      setVerificando(false)
-      return
-    }
-    const verificado: AltaBorrador = {
-      ...vigente,
-      identificacion: {
-        ...vigente.identificacion,
-        curpVerificada: {
-          estatus: respuesta.estatus,
-          fecha: new Date().toISOString(),
-          mensaje: respuesta.mensaje,
-        },
-      },
-      documentos:
-        respuesta.estatus === 'certificada'
-          ? vigente.documentos.map((documento) =>
-              documento.id === 'curp'
-                ? { ...documento, recibido: true, estado: 'validado' as const }
-                : documento
-            )
-          : vigente.documentos,
-    }
-    versionRef.current += 1
-    draftRef.current = verificado
-    setDraft(verificado)
-    marcarSucio(true)
-    setGuardadoMensaje(undefined)
-    setErrores([])
-    setVerificando(false)
-  }
-
-  const continuar = async () => {
-    const actual = draftRef.current
-    if (!actual) return
-    const encontrados = [
-      ...erroresVerificacionCurp(actual),
-      ...validarPaso(actual, paso, { curpDuplicadaId: duplicado?.id }),
-    ]
-    if (encontrados.length > 0) {
-      setErrores(encontrados)
-      return
-    }
-    if (paso === 3) return
-    const siguiente = (paso + 1) as Paso
-    const siguientesCompletados = Array.from(new Set([...completados, paso])).sort()
-    const actualizado: AltaBorrador = {
-      ...actual,
-      pasoActual: siguiente,
-      pasosCompletados: siguientesCompletados,
-    }
-    versionRef.current += 1
-    draftRef.current = actualizado
-    setDraft(actualizado)
-    const guardado = await persistir(actualizado, dialogosAlta.guardadoProgreso)
-    if (guardado) {
-      setCompletados(siguientesCompletados)
-      setPaso(siguiente)
-      setErrores([])
-    }
-  }
-
-  const irAPaso = async (destino: number) => {
-    if (destino === paso || destino < 1 || destino > 3) return
-    const actual = draftRef.current
-    if (!actual) return
-    const actualizado: AltaBorrador = { ...actual, pasoActual: destino }
-    versionRef.current += 1
-    draftRef.current = actualizado
-    setDraft(actualizado)
-    const guardado = await persistir(actualizado, dialogosAlta.guardadoProgreso)
-    if (guardado) {
-      setPaso(destino as Paso)
-      setErrores([])
-    }
-  }
-
-  const volver = async () => {
-    if (paso === 1) return
-    const destino = (paso - 1) as Paso
-    const actual = draftRef.current
-    if (!actual) return
-    const actualizado: AltaBorrador = { ...actual, pasoActual: destino }
-    versionRef.current += 1
-    draftRef.current = actualizado
-    setDraft(actualizado)
-    const guardado = await persistir(actualizado, dialogosAlta.guardadoProgreso)
-    if (guardado) {
-      setPaso(destino)
-      setErrores([])
-    }
-  }
-
-  const guardarManual = async () => {
-    const actual = draftRef.current
-    if (!actual) return
-    await persistir(actual, dialogosAlta.guardado)
-  }
-
-  const solicitarSalida = useCallback((accion: () => void) => {
-    const ejecutar = () => {
-      saliendoRef.current = true
-      accion()
-    }
-    if (sucioRef.current) {
-      setErrorSalida(null)
-      setSalidaPendiente(() => ejecutar)
-      return
-    }
-    ejecutar()
-  }, [])
-
-  const navegar = (key: SidebarKey) => {
-    if (key === 'alta') return
-    const elemento = roles.servicios_academicos.navItems.find((item) => item.key === key)
-    const hash = elemento?.hash ?? '#servicios-academicos/padron'
-    solicitarSalida(() => {
-      window.location.hash = hash
-    })
-  }
-
-  const irAlPadron = () => {
-    solicitarSalida(() => {
-      window.location.hash = '#servicios-academicos/padron'
-    })
-  }
-
-  const guardarYSalir = async () => {
-    const actual = draftRef.current
-    if (!actual) return
-    setErrorSalida(null)
-    saliendoRef.current = true
-    const guardado = await persistir(actual, dialogosAlta.guardado)
-    if (!guardado) {
-      saliendoRef.current = false
-      setErrorSalida(
-        'No fue posible guardar el borrador. Puede reintentar o salir sin guardar los cambios de esta sesión.'
-      )
-      return
-    }
-    const accion = salidaPendiente
-    setSalidaPendiente(null)
-    marcarSucio(false)
-    accion?.()
-  }
-
-  const descartarYSalir = () => {
-    const accion = salidaPendiente
-    saliendoRef.current = true
-    setSalidaPendiente(null)
-    setErrorSalida(null)
-    marcarSucio(false)
-    accion?.()
-  }
-
-  const solicitarRegistro = () => {
-    const actual = draftRef.current
-    if (!actual) return
-    let encontrados = [
-      ...erroresVerificacionCurp(actual),
-      ...validarAlta(actual, { curpDuplicadaId: duplicado?.id }),
-    ]
-    encontrados = Array.from(
-      new Map(encontrados.map((error) => [error.campo, error])).values()
-    )
-    if (encontrados.length > 0) {
-      setErrores(encontrados)
-      const pasoError = primerPasoConError(encontrados)
-      if (pasoError !== paso) setPaso(pasoError)
-      return
-    }
-    setErrorRegistro(null)
-    setConfirmarDialogo(true)
-  }
-
-  const confirmarRegistro = async () => {
-    const actual = draftRef.current
-    if (!actual) return
-    setRegistrando(true)
-    setErrorRegistro(null)
-    try {
-      const resumen = crearResumenRegistro(actual)
-      const guardado = await persistir(
-        { ...actual, pasoActual: 3 },
-        dialogosAlta.guardadoProgreso
-      )
-      if (!guardado) {
-        setErrorRegistro(
-          'No fue posible guardar la versión final del borrador. Intente nuevamente.'
-        )
-        return
-      }
-      const creado = await registrarEstudianteApi(actual)
-      if (!creado) {
-        setConfirmarDialogo(false)
-        setErrores([
-          { campo: 'matriculaProvisional', mensaje: erroresAlta.matriculaDuplicada, paso: 1 },
-        ])
-        setPaso(1)
-        return
-      }
-      const registro = await finalizarAlta(actual.id)
-      setResumenFinal(resumen)
-      setResultado(registro)
-      setConfirmarDialogo(false)
-      setCompletados([1, 2, 3])
-      setErrores([])
-      marcarSucio(false)
-      window.history.replaceState(null, '', HASH_ALTA)
-    } catch (error) {
-      setErrorRegistro(error instanceof ApiError ? error.message : dialogosAlta.errorRegistro)
-    } finally {
-      setRegistrando(false)
-    }
-  }
-
-  const registrarOtro = async () => {
-    try {
-      const nuevo = await crearBorrador()
-      versionRef.current = 0
-      draftRef.current = nuevo
-      setDraft(nuevo)
-      setResultado(null)
-      setResumenFinal(null)
-      setPaso(1)
-      setCompletados([])
-      setErrores([])
-      setErrorRegistro(null)
-      setErrorGuardado(null)
-      setGuardadoMensaje(`Borrador nuevo · ${horaActual()}`)
-      marcarSucio(false)
-      window.history.replaceState(
-        null,
-        '',
-        `${HASH_ALTA}/${nuevo.id}?paso=1`
-      )
-    } catch {
-      setErrorCarga('No fue posible crear un nuevo borrador. Reintente la operación.')
-    }
-  }
-
-  const vista = resultado
-    ? 'ALTA DE ALUMNO (REGISTRO COMPLETADO)'
-    : `ALTA DE ALUMNO (PASO ${paso}: ${altaConfig.pasos[paso - 1].label.toUpperCase()})`
-  const resumenConfirmacion = draft ? crearResumenRegistro(draft) : null
+  const [alumnoId, setAlumnoId] = useAlumnoHash()
+  const [nueva, setNueva] = useState(false)
+  const enCaptura = nueva || alumnoId !== null
 
   return (
-    <ServiciosAcademicosTemplate
-      vista={vista}
-      activeKey='alta'
-      onNavigate={navegar}
-      hojaImpresion={
-        resultado && resumenFinal ? (
-          <ComprobanteAlta resultado={resultado} resumen={resumenFinal} />
-        ) : undefined
-      }
-    >
-      {cargando ? (
-        <div
-          role='status'
-          aria-live='polite'
-          className='flex min-h-[420px] w-full min-w-0 flex-col items-center justify-center gap-3 rounded-2xl border border-[var(--sa-border)] bg-[var(--sa-card)] p-6 text-center shadow-[var(--shadow-sm)]'
-        >
-          <Icon
-            name='refresh'
-            size={28}
-            color='var(--color-forest)'
-            className='animate-spin'
-          />
-          <p className='text-[15px] font-semibold'>Cargando borrador del alta…</p>
-        </div>
-      ) : errorCarga ? (
-        <div className='flex min-h-[380px] w-full min-w-0 flex-col items-center justify-center gap-3 rounded-2xl border border-[var(--sa-danger)] bg-[var(--sa-card)] p-6 text-center shadow-[var(--shadow-sm)]'>
-          <Icon name='alert-triangle' size={30} color='var(--sa-danger)' />
-          <h1 className='text-[22px] font-extrabold'>No se pudo abrir el alta</h1>
-          <p className='max-w-md text-[14px] text-[var(--sa-muted)]'>{errorCarga}</p>
-          <BotonTexto
-            icono='refresh'
-            onClick={() => {
-              iniciadoRef.current = false
-              setCargando(true)
-              setErrorCarga(null)
-              setIntentoCarga((valor) => valor + 1)
-            }}
-          >
-            Reintentar
-          </BotonTexto>
-        </div>
-      ) : resultado && resumenFinal ? (
-        <ExitoAlta
-          resultado={resultado}
-          resumen={resumenFinal}
-          onPadron={() => {
-            window.location.hash = '#servicios-academicos/padron'
-          }}
-          onRegistrarOtro={() => {
-            void registrarOtro()
-          }}
-          onImprimir={() => window.print()}
-        />
-      ) : draft ? (
-        <>
-          {paso === 1 ? (
-            <EncabezadoAlta />
-          ) : paso === 2 ? (
-            <CabeceraPaso
-              numero={2}
-              etiqueta={textosPaso2.etiqueta}
-              titulo='Información del Tutor Legal y Datos Clínicos Básicos'
-              linea={textosPaso2.estudiante(
-                nombreEstudiante(draft),
-                draft.matriculaProvisional
-              )}
-              icono='users'
-              chip='Protección LGDNNA'
-            />
-          ) : (
-            <CabeceraPaso
-              numero={3}
-              etiqueta={textosPaso3.etiqueta}
-              titulo='Diagnóstico, Documentación y Canalización'
-              descripcion={textosPaso3.descripcion}
-              linea={textosPaso2.estudiante(
-                nombreEstudiante(draft),
-                draft.matriculaProvisional
-              )}
-              icono='brain'
-              chip='Protección LGDNNA'
-            />
-          )}
-
-          <div className='flex w-full min-w-0 flex-col gap-2'>
-            <AltaStepper
-              activo={paso}
-              completados={completados}
-              onIr={(destino) => {
-                void irAPaso(destino)
+    <PaginaRol roleKey='servicios_academicos' vista='ALTA DE ESTUDIANTE' activeKey='alta'>
+      <Encabezado
+        titulo='Alta de estudiante'
+        icono='plus-circle'
+        descripcion='Se guarda por pasos. El alumno queda inactivo hasta que se finaliza el alta.'
+        acciones={
+          enCaptura ? (
+            <Boton
+              variante='secundario'
+              icono='arrow-left'
+              onClick={() => {
+                setNueva(false)
+                setAlumnoId(null)
               }}
-            />
-            <BarraProgresoAlta activo={paso} />
-          </div>
-
-          <AvisoErrores
-            errores={errores}
-            onCampo={enfocarCampo}
-            mensaje={
-              errores.length > 0 && primerPasoConError(errores) !== paso
-                ? 'Hay errores en otro paso del formulario'
-                : erroresAlta.errorResumen
-            }
-          />
-
-          {errorGuardado ? (
-            <AvisoInfo
-              tono='advertencia'
-              titulo='No se guardó el borrador'
-              accion={
-                <BotonTexto icono='refresh' onClick={() => void guardarManual()}>
-                  Reintentar
-                </BotonTexto>
-              }
             >
-              {errorGuardado}
-            </AvisoInfo>
-          ) : null}
-
-          {paso === 1 ? (
-            <Paso1Identificacion
-              draft={draft}
-              errores={errores}
-              verificando={verificando}
-              duplicado={duplicado}
-              guardando={guardando}
-              sucio={sucio}
-              guardadoMensaje={guardadoMensaje}
-              onCambio={actualizar}
-              onVerificarCurp={() => void verificarCurp()}
-              onVerExpediente={irAlPadron}
-              onGuardar={() => void guardarManual()}
-              onContinuar={() => void continuar()}
-            />
-          ) : paso === 2 ? (
-            <Paso2FamiliaSalud
-              draft={draft}
-              errores={errores}
-              guardando={guardando}
-              sucio={sucio}
-              guardadoMensaje={guardadoMensaje}
-              onCambio={actualizar}
-              onVolver={() => void volver()}
-              onGuardar={() => void guardarManual()}
-              onContinuar={() => void continuar()}
-            />
+              Altas sin terminar
+            </Boton>
           ) : (
-            <Paso3Diagnostico
-              draft={draft}
-              errores={errores}
-              guardando={guardando}
-              sucio={sucio}
-              guardadoMensaje={guardadoMensaje}
-              onCambio={actualizar}
-              onVolver={() => void volver()}
-              onFinalizar={solicitarRegistro}
-            />
-          )}
-        </>
-      ) : null}
-
-      {salidaPendiente ? (
-        <DialogoSalida
-          guardando={guardando}
-          error={errorSalida ?? undefined}
-          onCancelar={() => {
-            setSalidaPendiente(null)
-            setErrorSalida(null)
+            <Boton icono='plus' onClick={() => setNueva(true)}>
+              Nueva alta
+            </Boton>
+          )
+        }
+      />
+      {enCaptura ? (
+        <AsistenteAlta
+          key={alumnoId ?? 'nueva'}
+          studentId={alumnoId}
+          onCreado={(id) => {
+            setNueva(false)
+            setAlumnoId(id)
           }}
-          onDescartar={descartarYSalir}
-          onGuardar={() => void guardarYSalir()}
-        />
-      ) : null}
-
-      {confirmarDialogo && resumenConfirmacion ? (
-        <DialogoConfirmacion
-          resumen={resumenConfirmacion}
-          registrando={registrando}
-          error={errorRegistro ?? undefined}
-          onRevisar={() => {
-            setConfirmarDialogo(false)
-            setErrorRegistro(null)
+          onTerminado={() => {
+            setNueva(false)
           }}
-          onConfirmar={() => void confirmarRegistro()}
         />
-      ) : null}
-    </ServiciosAcademicosTemplate>
+      ) : (
+        <AltasPendientes onRetomar={(id) => setAlumnoId(id)} />
+      )}
+    </PaginaRol>
   )
 }
 
-function enfocarCampo(campo: string) {
-  const exacto = document.getElementById(idCampo(campo))
-  const porDato = document.querySelector<HTMLElement>(`[data-campo="${campo}"]`)
-  const objetivo = exacto ?? porDato
-  if (!objetivo) return
-  objetivo.focus()
-  objetivo.scrollIntoView({ block: 'center', behavior: 'smooth' })
+function AltasPendientes({ onRetomar }: { onRetomar: (id: number) => void }) {
+  const pendientes = useConsulta((signal) => enrollmentsApi.list(signal), [])
+  const catalogos = useConsulta(() => obtenerCatalogos(), [])
+  return (
+    <Panel titulo='Altas sin terminar'>
+      <EstadoConsulta cargando={pendientes.cargando} error={pendientes.error} onReintentar={pendientes.recargar} />
+      {!pendientes.cargando && !pendientes.error ? (
+        <Tabla
+          columnas={[
+            { titulo: 'Matrícula', celda: (d: ApiEnrollmentDraft) => d.enrollmentNumber },
+            { titulo: 'Alumno', celda: (d: ApiEnrollmentDraft) => <span className='font-bold'>{`${d.firstName} ${d.lastName}`}</span> },
+            {
+              titulo: 'Grupo',
+              celda: (d: ApiEnrollmentDraft) =>
+                catalogos.datos ? `${etiquetaGrado(catalogos.datos, d.gradeId)} ${etiquetaGrupo(catalogos.datos, d.schoolGroupId)} · ${etiquetasTurno[d.shift]}` : '',
+            },
+            { titulo: 'Último paso', celda: (d: ApiEnrollmentDraft) => d.lastCapturedStep },
+            {
+              titulo: 'Falta',
+              celda: (d: ApiEnrollmentDraft) =>
+                d.missingRequirements.length ? (
+                  <div className='flex flex-wrap gap-1'>
+                    {d.missingRequirements.map((r) => (
+                      <Insignia key={r} tono='ambar'>
+                        {etiquetasRequisitoAlta[r]}
+                      </Insignia>
+                    ))}
+                  </div>
+                ) : (
+                  <Insignia tono='verde'>Listo para finalizar</Insignia>
+                ),
+            },
+            { titulo: 'Creada', celda: (d: ApiEnrollmentDraft) => formatearFechaHora(d.createdAt) },
+            { titulo: '', celda: (d: ApiEnrollmentDraft) => <Boton variante='secundario' onClick={() => onRetomar(d.studentId)}>Retomar</Boton> },
+          ]}
+          filas={pendientes.datos ?? []}
+          clave={(d) => d.studentId}
+          vacio='No hay altas sin terminar.'
+        />
+      ) : null}
+    </Panel>
+  )
+}
+
+function AsistenteAlta({ studentId, onCreado, onTerminado }: { studentId: number | null; onCreado: (id: number) => void; onTerminado: () => void }) {
+  const borrador = useConsulta(studentId ? (signal) => enrollmentsApi.get(studentId, signal) : null, [studentId])
+  const [paso, setPaso] = useState<Paso>('1')
+  const [terminado, setTerminado] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (borrador.datos) setPaso(String(Math.min(4, Math.max(1, borrador.datos.lastCapturedStep + 1))) as Paso)
+  }, [borrador.datos?.studentId])
+
+  if (terminado) {
+    return (
+      <Panel titulo='Alta finalizada'>
+        <Aviso tono='exito'>{terminado}</Aviso>
+        <div className='flex flex-wrap gap-2'>
+          <Boton icono='users' onClick={() => (window.location.hash = '#servicios-academicos/padron')}>
+            Ir al padrón
+          </Boton>
+          <Boton variante='secundario' icono='plus' onClick={onTerminado}>
+            Otra alta
+          </Boton>
+        </div>
+      </Panel>
+    )
+  }
+
+  if (studentId && borrador.cargando) return <EstadoConsulta cargando error={null} />
+  if (studentId && borrador.error) return <EstadoConsulta cargando={false} error={borrador.error} onReintentar={borrador.recargar} />
+
+  const pasos: { id: Paso; etiqueta: string }[] = [
+    { id: '1', etiqueta: '1. Identificación' },
+    { id: '2', etiqueta: '2. Familia y salud' },
+    { id: '3', etiqueta: '3. Diagnóstico' },
+    { id: '4', etiqueta: '4. Documentos y finalizar' },
+  ]
+
+  return (
+    <div className='flex flex-col gap-5'>
+      {studentId ? (
+        <Pestanas opciones={pasos} valor={paso} onCambiar={setPaso} />
+      ) : (
+        <Aviso tono='info'>Guarda el paso 1 para continuar con los demás.</Aviso>
+      )}
+      {paso === '1' || !studentId ? (
+        <Paso1
+          borrador={borrador.datos}
+          onGuardado={(draft) => {
+            if (!studentId) onCreado(draft.studentId)
+            else {
+              borrador.setDatos(draft)
+              setPaso('2')
+            }
+          }}
+        />
+      ) : paso === '2' ? (
+        <Paso2 studentId={studentId} onGuardado={() => setPaso('3')} />
+      ) : paso === '3' ? (
+        <Paso3 studentId={studentId} onGuardado={() => setPaso('4')} />
+      ) : (
+        <Paso4 studentId={studentId} onFinalizado={setTerminado} />
+      )}
+    </div>
+  )
+}
+
+function Paso1({ borrador, onGuardado }: { borrador: ApiEnrollmentDraft | null; onGuardado: (d: ApiEnrollmentDraft) => void }) {
+  const catalogos = useConsulta(() => obtenerCatalogos(), [])
+  const [matricula, setMatricula] = useState(borrador?.enrollmentNumber ?? '')
+  const [nombre, setNombre] = useState(borrador?.firstName ?? '')
+  const [apellidos, setApellidos] = useState(borrador?.lastName ?? '')
+  const [gradoId, setGradoId] = useState(borrador ? String(borrador.gradeId) : '')
+  const [grupoId, setGrupoId] = useState(borrador ? String(borrador.schoolGroupId) : '')
+  const [curp, setCurp] = useState(borrador?.curp ?? '')
+  const accion = useAccion()
+
+  const grupo = catalogos.datos?.grupos.find((g) => String(g.id) === grupoId)
+  const grupos = useMemo(
+    () => (catalogos.datos?.grupos ?? []).slice().sort((a, b) => a.letter.localeCompare(b.letter)),
+    [catalogos.datos]
+  )
+
+  const guardar = async () => {
+    const curpLimpia = curp.trim().toUpperCase()
+    const faltan = [
+      !matricula.trim() && 'enrollmentNumber',
+      !nombre.trim() && 'firstName',
+      !apellidos.trim() && 'lastName',
+      !gradoId && 'gradeId',
+      !grupoId && 'schoolGroupId',
+    ].filter(Boolean) as string[]
+    if (faltan.length) return accion.marcarError('Falta llenar los campos marcados.', faltan)
+    if (curpLimpia && !CURP_REGEX.test(curpLimpia)) return accion.marcarError('La CURP no tiene un formato válido.', ['curp'])
+    if (!grupo) return accion.marcarError('Selecciona un grupo.', ['schoolGroupId'])
+    const cuerpo = {
+      enrollmentNumber: matricula.trim(),
+      firstName: nombre.trim(),
+      lastName: apellidos.trim(),
+      gradeId: Number(gradoId),
+      schoolGroupId: grupo.id,
+      shift: grupo.shift,
+      curp: curpLimpia || null,
+    }
+    const resultado = await accion.ejecutar(() => (borrador ? enrollmentsApi.update(borrador.studentId, cuerpo) : enrollmentsApi.start(cuerpo)))
+    if (resultado) onGuardado(resultado)
+  }
+
+  return (
+    <Panel titulo='Paso 1 · Identificación' descripcion='La matrícula la escribe quien registra.'>
+      <EstadoConsulta cargando={catalogos.cargando} error={catalogos.error} onReintentar={catalogos.recargar} />
+      <form
+        className='grid grid-cols-1 gap-4 md:grid-cols-2'
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          void guardar()
+        }}
+      >
+        <CampoTexto etiqueta='Matrícula' requerido value={matricula} error={accion.tieneError('enrollmentNumber')} onChange={(e) => setMatricula(e.target.value)} />
+        <CampoTexto
+          etiqueta='CURP'
+          value={curp}
+          maxLength={18}
+          error={accion.tieneError('curp')}
+          ayuda='Opcional. Solo se revisa el formato y que no esté repetida.'
+          onChange={(e) => setCurp(e.target.value.toUpperCase().replace(/\s/g, ''))}
+        />
+        <CampoTexto etiqueta='Nombre(s)' requerido value={nombre} error={accion.tieneError('firstName')} onChange={(e) => setNombre(e.target.value)} />
+        <CampoTexto etiqueta='Apellidos' requerido value={apellidos} error={accion.tieneError('lastName')} onChange={(e) => setApellidos(e.target.value)} />
+        <CampoSelect etiqueta='Grado' requerido value={gradoId} error={accion.tieneError('gradeId')} onChange={(e) => setGradoId(e.target.value)}>
+          <option value=''>Seleccione</option>
+          {(catalogos.datos?.grados ?? []).map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.gradeNumber}°
+            </option>
+          ))}
+        </CampoSelect>
+        <CampoSelect
+          etiqueta='Grupo'
+          requerido
+          value={grupoId}
+          error={accion.tieneError('schoolGroupId') || accion.tieneError('shift')}
+          ayuda={grupo ? `Turno ${etiquetasTurno[grupo.shift].toLowerCase()}` : 'El turno se toma del grupo.'}
+          onChange={(e) => setGrupoId(e.target.value)}
+        >
+          <option value=''>Seleccione</option>
+          {grupos.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.letter} · {etiquetasTurno[g.shift]}
+            </option>
+          ))}
+        </CampoSelect>
+        <div className='flex flex-col gap-3 md:col-span-2'>
+          <Aviso tono='error'>{accion.error}</Aviso>
+          <Boton type='submit' icono='save' cargando={accion.enviando} className='w-fit'>
+            {borrador ? 'Guardar cambios y continuar' : 'Guardar paso 1'}
+          </Boton>
+        </div>
+      </form>
+    </Panel>
+  )
+}
+
+const tutorVacio: ApiGuardian = { firstName: '', lastName: '', relationship: 'MOTHER', phone: '', email: '', address: '' }
+
+function Paso2({ studentId, onGuardado }: { studentId: number; onGuardado: () => void }) {
+  const tutoresPrevios = useConsulta((signal) => studentsApi.guardians(studentId, signal), [studentId])
+  const saludPrevia = useConsulta((signal) => studentsApi.health(studentId, signal), [studentId])
+  const [tutores, setTutores] = useState<ApiGuardian[]>([{ ...tutorVacio }])
+  const [servicio, setServicio] = useState<ApiMedicalService>('NONE')
+  const [afiliacion, setAfiliacion] = useState('')
+  const [clinica, setClinica] = useState('')
+  const [emergencia, setEmergencia] = useState(false)
+  const [detalle, setDetalle] = useState('')
+  const accion = useAccion()
+
+  useEffect(() => {
+    if (tutoresPrevios.datos && tutoresPrevios.datos.length) setTutores(tutoresPrevios.datos.map((t) => ({ ...t, phone: t.phone ?? '', email: t.email ?? '', address: t.address ?? '' })))
+  }, [tutoresPrevios.datos])
+
+  useEffect(() => {
+    const s = saludPrevia.datos
+    if (!s) return
+    setServicio(s.medicalService)
+    setAfiliacion(s.affiliationNumber ?? '')
+    setClinica(s.clinic ?? '')
+    setEmergencia(s.emergencyCondition)
+    setDetalle(s.emergencyConditionDetails ?? '')
+  }, [saludPrevia.datos])
+
+  const actualizar = (i: number, cambio: Partial<ApiGuardian>) => setTutores((prev) => prev.map((t, j) => (j === i ? { ...t, ...cambio } : t)))
+
+  const guardar = async () => {
+    const faltan: string[] = []
+    tutores.forEach((t, i) => {
+      if (!t.firstName.trim()) faltan.push(`[${i}].firstName`)
+      if (!t.lastName.trim()) faltan.push(`[${i}].lastName`)
+      if (t.phone && !/^\d{10}$/.test(t.phone)) faltan.push(`[${i}].phone`)
+    })
+    if (!tutores.some((t) => /^\d{10}$/.test(t.phone ?? ''))) faltan.push('[0].phone')
+    if (servicio !== 'NONE' && !afiliacion.trim()) faltan.push('affiliationNumber')
+    if (emergencia && !detalle.trim()) faltan.push('emergencyConditionDetails')
+    if (faltan.length) return accion.marcarError('Revisa los campos marcados. Al menos un tutor debe tener teléfono de 10 dígitos.', faltan)
+    const ok = await accion.ejecutar(async () => {
+      await studentsApi.replaceGuardians(
+        studentId,
+        tutores.map((t) => ({
+          firstName: t.firstName.trim(),
+          lastName: t.lastName.trim(),
+          relationship: t.relationship,
+          phone: t.phone?.trim() || null,
+          email: t.email?.trim() || null,
+          address: t.address?.trim() || null,
+        }))
+      )
+      try {
+        await studentsApi.saveHealth(studentId, {
+          medicalService: servicio,
+          affiliationNumber: afiliacion.trim() || null,
+          clinic: clinica.trim() || null,
+          emergencyCondition: emergencia,
+          emergencyConditionDetails: emergencia ? detalle.trim() : null,
+        })
+      } catch (err) {
+        if (err instanceof ApiError) throw new ApiError(`Tutores guardados. Salud: ${err.message}`, err.status, err.code, err.fields)
+        throw err
+      }
+      return true
+    })
+    if (ok) onGuardado()
+  }
+
+  const err = (i: number, campo: string) => accion.tieneError(`[${i}].${campo}`)
+
+  return (
+    <div className='flex flex-col gap-5'>
+      <Panel
+        titulo='Paso 2 · Tutores'
+        descripcion='Al menos uno con teléfono de 10 dígitos. Al guardar se reemplaza la lista.'
+        acciones={
+          <Boton variante='secundario' icono='plus' onClick={() => setTutores((p) => [...p, { ...tutorVacio }])}>
+            Agregar tutor
+          </Boton>
+        }
+      >
+        <EstadoConsulta cargando={tutoresPrevios.cargando} error={tutoresPrevios.estado === 404 ? null : tutoresPrevios.error} />
+        {tutores.map((t, i) => (
+          <fieldset key={i} className='grid grid-cols-1 gap-3 rounded-xl border border-[var(--sa-border)] p-3 md:grid-cols-3'>
+            <legend className='px-1 text-sm font-extrabold'>Tutor {i + 1}</legend>
+            <CampoTexto etiqueta='Nombre(s)' requerido value={t.firstName} error={err(i, 'firstName')} onChange={(e) => actualizar(i, { firstName: e.target.value })} />
+            <CampoTexto etiqueta='Apellidos' requerido value={t.lastName} error={err(i, 'lastName')} onChange={(e) => actualizar(i, { lastName: e.target.value })} />
+            <CampoSelect etiqueta='Parentesco' requerido value={t.relationship} error={err(i, 'relationship')} onChange={(e) => actualizar(i, { relationship: e.target.value as ApiRelationship })}>
+              {(Object.keys(etiquetasParentesco) as ApiRelationship[]).map((r) => (
+                <option key={r} value={r}>
+                  {etiquetasParentesco[r]}
+                </option>
+              ))}
+            </CampoSelect>
+            <CampoTexto etiqueta='Teléfono' inputMode='numeric' maxLength={10} value={t.phone ?? ''} error={err(i, 'phone')} onChange={(e) => actualizar(i, { phone: e.target.value.replace(/\D/g, '') })} />
+            <CampoTexto etiqueta='Correo' type='email' value={t.email ?? ''} error={err(i, 'email')} onChange={(e) => actualizar(i, { email: e.target.value })} />
+            <CampoTexto etiqueta='Domicilio' value={t.address ?? ''} error={err(i, 'address')} onChange={(e) => actualizar(i, { address: e.target.value })} />
+            {tutores.length > 1 ? (
+              <Boton variante='peligro' className='w-fit' onClick={() => setTutores((p) => p.filter((_, j) => j !== i))}>
+                Quitar tutor
+              </Boton>
+            ) : null}
+          </fieldset>
+        ))}
+      </Panel>
+      <Panel titulo='Paso 2 · Salud'>
+        <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+          <CampoSelect etiqueta='Servicio médico' requerido value={servicio} error={accion.tieneError('medicalService')} onChange={(e) => setServicio(e.target.value as ApiMedicalService)}>
+            {(Object.keys(etiquetasServicioMedico) as ApiMedicalService[]).map((s) => (
+              <option key={s} value={s}>
+                {etiquetasServicioMedico[s]}
+              </option>
+            ))}
+          </CampoSelect>
+          <CampoTexto etiqueta='Número de afiliación' requerido={servicio !== 'NONE'} value={afiliacion} error={accion.tieneError('affiliationNumber')} onChange={(e) => setAfiliacion(e.target.value)} />
+          <CampoTexto etiqueta='Clínica' value={clinica} error={accion.tieneError('clinic')} onChange={(e) => setClinica(e.target.value)} />
+          <div className='flex items-end'>
+            <Casilla etiqueta='Tiene una condición de emergencia' checked={emergencia} onChange={setEmergencia} />
+          </div>
+          {emergencia ? (
+            <CampoArea className='md:col-span-2' etiqueta='Detalle de la condición' requerido value={detalle} error={accion.tieneError('emergencyConditionDetails')} onChange={(e) => setDetalle(e.target.value)} />
+          ) : null}
+        </div>
+        <Aviso tono='error'>{accion.error}</Aviso>
+        <Boton icono='save' cargando={accion.enviando} onClick={() => void guardar()} className='w-fit'>
+          Guardar paso 2 y continuar
+        </Boton>
+      </Panel>
+    </div>
+  )
+}
+
+function Paso3({ studentId, onGuardado }: { studentId: number; onGuardado: () => void }) {
+  const previo = useConsulta((signal) => studentsApi.diagnosis(studentId, signal), [studentId])
+  const condiciones = useConsulta(() => obtenerCondiciones(), [])
+  const personal = useConsulta(() => obtenerPersonalTecnico(), [])
+  const [estado, setEstado] = useState<ApiDiagnosisStatus>('UNDER_EVALUATION')
+  const [condicion, setCondicion] = useState('')
+  const [especialista, setEspecialista] = useState('')
+  const [barreras, setBarreras] = useState('')
+  const [notas, setNotas] = useState('')
+  const [asignado, setAsignado] = useState('')
+  const accion = useAccion()
+
+  useEffect(() => {
+    const d = previo.datos
+    if (!d) return
+    setEstado(d.status)
+    setCondicion(d.mainConditionId ? String(d.mainConditionId) : '')
+    setEspecialista(d.issuingSpecialist ?? '')
+    setBarreras(d.learningBarriers ?? '')
+    setNotas(d.attentionNotes ?? '')
+    setAsignado(d.assignedStaffId ? String(d.assignedStaffId) : '')
+  }, [previo.datos])
+
+  const guardar = async () => {
+    if (estado === 'OFFICIAL_DIAGNOSIS' && !especialista.trim()) return accion.marcarError('Con diagnóstico oficial hace falta el especialista que lo emite.', ['issuingSpecialist'])
+    const ok = await accion.ejecutar(() =>
+      studentsApi.saveDiagnosis(studentId, {
+        status: estado,
+        mainConditionId: condicion ? Number(condicion) : null,
+        issuingSpecialist: especialista.trim() || null,
+        learningBarriers: barreras.trim() || null,
+        attentionNotes: notas.trim() || null,
+        assignedStaffId: asignado ? Number(asignado) : null,
+      })
+    )
+    if (ok) onGuardado()
+  }
+
+  return (
+    <Panel titulo='Paso 3 · Diagnóstico y BAP'>
+      <EstadoConsulta cargando={previo.cargando} error={previo.estado === 404 ? null : previo.error} />
+      <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+        <CampoSelect etiqueta='Estado del diagnóstico' requerido value={estado} error={accion.tieneError('status')} onChange={(e) => setEstado(e.target.value as ApiDiagnosisStatus)}>
+          {(Object.keys(etiquetasEstadoDiagnostico) as ApiDiagnosisStatus[]).map((s) => (
+            <option key={s} value={s}>
+              {etiquetasEstadoDiagnostico[s]}
+            </option>
+          ))}
+        </CampoSelect>
+        <CampoSelect etiqueta='Condición principal' value={condicion} error={accion.tieneError('mainConditionId')} onChange={(e) => setCondicion(e.target.value)}>
+          <option value=''>Sin condición</option>
+          {(condiciones.datos ?? []).map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </CampoSelect>
+        <CampoTexto etiqueta='Especialista que emite' requerido={estado === 'OFFICIAL_DIAGNOSIS'} value={especialista} error={accion.tieneError('issuingSpecialist')} onChange={(e) => setEspecialista(e.target.value)} />
+        <CampoSelect etiqueta='Personal asignado' value={asignado} error={accion.tieneError('assignedStaffId')} onChange={(e) => setAsignado(e.target.value)}>
+          <option value=''>Sin asignar</option>
+          {(personal.datos ?? []).map((p) => (
+            <option key={p.id} value={p.id}>
+              {`${p.firstName} ${p.lastName} · ${p.jobTitle}`}
+            </option>
+          ))}
+        </CampoSelect>
+        <CampoArea etiqueta='Barreras para el aprendizaje (BAP)' value={barreras} error={accion.tieneError('learningBarriers')} onChange={(e) => setBarreras(e.target.value)} />
+        <CampoArea etiqueta='Notas de atención' value={notas} error={accion.tieneError('attentionNotes')} onChange={(e) => setNotas(e.target.value)} />
+      </div>
+      <Aviso tono='error'>{accion.error}</Aviso>
+      <Boton icono='save' cargando={accion.enviando} onClick={() => void guardar()} className='w-fit'>
+        Guardar paso 3 y continuar
+      </Boton>
+    </Panel>
+  )
+}
+
+function Paso4({ studentId, onFinalizado }: { studentId: number; onFinalizado: (mensaje: string) => void }) {
+  const estado = useConsulta((signal) => enrollmentsApi.get(studentId, signal), [studentId])
+  const accion = useAccion()
+  const faltantes = estado.datos?.missingRequirements ?? []
+
+  const finalizar = async () => {
+    const resultado = await accion.ejecutar(() => enrollmentsApi.complete(studentId))
+    if (resultado) onFinalizado(`El alumno con matrícula ${resultado.enrollmentNumber} quedó activo.`)
+    else estado.recargar()
+  }
+
+  return (
+    <div className='flex flex-col gap-5'>
+      <ChecklistIngreso studentId={studentId} />
+      <Panel titulo='Finalizar alta'>
+        <EstadoConsulta cargando={estado.cargando} error={estado.error} onReintentar={estado.recargar} />
+        {faltantes.length ? (
+          <Aviso tono='alerta'>Falta capturar: {faltantes.map((r) => etiquetasRequisitoAlta[r]).join(', ')}.</Aviso>
+        ) : estado.datos ? (
+          <Aviso tono='exito'>Todos los pasos están capturados.</Aviso>
+        ) : null}
+        <Aviso tono='error'>{accion.error}</Aviso>
+        <Boton icono='circle-check' cargando={accion.enviando} onClick={() => void finalizar()} className='w-fit'>
+          Finalizar alta
+        </Boton>
+      </Panel>
+    </div>
+  )
 }

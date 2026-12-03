@@ -1,6 +1,6 @@
 import type { IconName } from '../../../utils/types'
 
-export type RoleKey = 'psicologia' | 'servicios_academicos' | 'administrador'
+export type RoleKey = 'psicologia' | 'servicios_academicos' | 'administrador' | 'prefectura'
 
 export type SidebarKey =
   | 'dashboard'
@@ -17,6 +17,23 @@ export type SidebarKey =
   | 'roles'
   | 'bitacora'
   | 'configuracion'
+  | 'docentes'
+  | 'personal-tecnico'
+  | 'correo'
+  | 'etapas'
+  | 'directorio-apoyo'
+  | 'documentos'
+  | 'dua'
+  | 'solicitudes'
+  | 'observaciones'
+  | 'buscar'
+  | 'pases'
+  | 'validar'
+  | 'intervenciones'
+  | 'apoyo'
+  | 'canalizar'
+  | 'citas'
+  | 'cuenta'
 
 export type TonoChip =
   | 'menta'

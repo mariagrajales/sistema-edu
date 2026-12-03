@@ -1,57 +1,81 @@
 import {
   gradesApi,
+  progressStagesApi,
   schoolGroupsApi,
+  specialConditionsApi,
   studentsApi,
+  technicalStaffApi,
   type ApiGrade,
+  type ApiProgressStage,
   type ApiSchoolGroup,
   type ApiShift,
+  type ApiSpecialCondition,
   type ApiStudent,
+  type ApiTechnicalStaff,
 } from './sigeanApi'
+import { etiquetasTurno } from './etiquetas'
 
 export interface Catalogos {
   grados: ApiGrade[]
   grupos: ApiSchoolGroup[]
 }
 
-let catalogosPromise: Promise<Catalogos> | null = null
-
-export function obtenerCatalogos(): Promise<Catalogos> {
-  if (!catalogosPromise) {
-    catalogosPromise = Promise.all([gradesApi.list(), schoolGroupsApi.list()])
-      .then(([grados, grupos]) => ({ grados, grupos }))
-      .catch((error) => {
-        catalogosPromise = null
-        throw error
-      })
+function memorizar<T>(cargar: () => Promise<T>): { obtener: () => Promise<T>; invalidar: () => void } {
+  let promesa: Promise<T> | null = null
+  return {
+    obtener: () => {
+      if (!promesa) {
+        promesa = cargar().catch((error) => {
+          promesa = null
+          throw error
+        })
+      }
+      return promesa
+    },
+    invalidar: () => {
+      promesa = null
+    },
   }
-  return catalogosPromise
 }
 
-export function etiquetaGrado(catalogos: Catalogos, gradeId: number): string {
-  const grado = catalogos.grados.find((item) => item.id === gradeId)
+const catalogos = memorizar(() =>
+  Promise.all([gradesApi.list(), schoolGroupsApi.list()]).then(([grados, grupos]) => ({ grados, grupos }))
+)
+const condiciones = memorizar(() => specialConditionsApi.list())
+const etapas = memorizar(() => progressStagesApi.list().then((lista) => lista.slice().sort((a, b) => a.stageOrder - b.stageOrder)))
+const personalTecnico = memorizar(() => technicalStaffApi.list())
+
+export const obtenerCatalogos = catalogos.obtener
+export const obtenerCondiciones: () => Promise<ApiSpecialCondition[]> = condiciones.obtener
+export const obtenerEtapas: () => Promise<ApiProgressStage[]> = etapas.obtener
+export const obtenerPersonalTecnico: () => Promise<ApiTechnicalStaff[]> = personalTecnico.obtener
+export const invalidarPersonalTecnico = personalTecnico.invalidar
+
+export function etiquetaGrado(datos: Catalogos, gradeId: number): string {
+  const grado = datos.grados.find((item) => item.id === gradeId)
   return grado ? `${grado.gradeNumber}°` : ''
 }
 
-export function etiquetaGrupo(catalogos: Catalogos, schoolGroupId: number): string {
-  return catalogos.grupos.find((item) => item.id === schoolGroupId)?.letter ?? ''
+export function etiquetaGrupo(datos: Catalogos, schoolGroupId: number): string {
+  return datos.grupos.find((item) => item.id === schoolGroupId)?.letter ?? ''
 }
 
-export function idGrado(catalogos: Catalogos, etiqueta: string): number | undefined {
+export function turnoDeGrupo(datos: Catalogos, schoolGroupId: number): ApiShift | undefined {
+  return datos.grupos.find((item) => item.id === schoolGroupId)?.shift
+}
+
+export function idGrado(datos: Catalogos, etiqueta: string): number | undefined {
   const numero = Number.parseInt(etiqueta, 10)
-  return catalogos.grados.find((item) => item.gradeNumber === numero)?.id
+  return datos.grados.find((item) => item.gradeNumber === numero)?.id
 }
 
-export function idGrupo(catalogos: Catalogos, letra: string): number | undefined {
+export function idGrupo(datos: Catalogos, letra: string): number | undefined {
   const normalizada = letra.trim().toUpperCase()
-  return catalogos.grupos.find((item) => item.letter.toUpperCase() === normalizada)?.id
+  return datos.grupos.find((item) => item.letter.toUpperCase() === normalizada)?.id
 }
 
 export function turnoDesdeApi(shift: ApiShift): string {
-  return shift === 'AFTERNOON' ? 'Vespertino' : 'Matutino'
-}
-
-export function turnoHaciaApi(turno: string): ApiShift {
-  return turno.toLowerCase().startsWith('vesp') ? 'AFTERNOON' : 'MORNING'
+  return etiquetasTurno[shift] ?? shift
 }
 
 export interface EstudianteApiDetalle {
@@ -62,13 +86,21 @@ export interface EstudianteApiDetalle {
   nombreCompleto: string
 }
 
-export async function listarEstudiantesApi(signal?: AbortSignal): Promise<EstudianteApiDetalle[]> {
-  const [catalogos, estudiantes] = await Promise.all([obtenerCatalogos(), studentsApi.list({}, signal)])
-  return estudiantes.map((api) => ({
+export function detallarEstudiante(datos: Catalogos, api: ApiStudent): EstudianteApiDetalle {
+  return {
     api,
-    grado: etiquetaGrado(catalogos, api.gradeId),
-    grupo: etiquetaGrupo(catalogos, api.schoolGroupId),
+    grado: etiquetaGrado(datos, api.gradeId),
+    grupo: etiquetaGrupo(datos, api.schoolGroupId),
     turno: turnoDesdeApi(api.shift),
     nombreCompleto: `${api.firstName} ${api.lastName}`.trim(),
-  }))
+  }
+}
+
+export async function listarEstudiantesApi(signal?: AbortSignal): Promise<EstudianteApiDetalle[]> {
+  const [datos, estudiantes] = await Promise.all([obtenerCatalogos(), studentsApi.list({}, signal)])
+  return estudiantes.map((api) => detallarEstudiante(datos, api))
+}
+
+export function etiquetaAlumno(alumno: EstudianteApiDetalle): string {
+  return `${alumno.nombreCompleto} · ${alumno.grado} ${alumno.grupo} · ${alumno.api.enrollmentNumber}`
 }

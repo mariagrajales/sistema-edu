@@ -14,7 +14,17 @@ export interface CanalizacionEnvio {
   manifestaciones: Manifestacion['id'][]
   descripcion: string
   motivo: string
-  prioridad: Exclude<PrioridadId, null>
+  prioridad: PrioridadId
+}
+
+export interface CanalizacionBorrador {
+  alumnoId: number | null
+  asignatura: string
+  afectaAprendizaje: boolean | null
+  manifestaciones: Manifestacion['id'][]
+  descripcion: string
+  motivo: string
+  prioridad: PrioridadId
 }
 
 export interface AlumnoOpcion {
@@ -27,8 +37,11 @@ interface CanalizacionesFormProps {
   enviando?: boolean
   errorEnvio?: string | null
   onEnviar?: (datos: CanalizacionEnvio) => void
-  onGuardarBorrador?: () => void
+  onGuardarBorrador?: (datos: CanalizacionBorrador) => void
   onCancelar?: () => void
+  inicial?: CanalizacionBorrador | null
+  guardando?: boolean
+  camposError?: string[]
 }
 
 export function CanalizacionesForm({
@@ -38,16 +51,35 @@ export function CanalizacionesForm({
   onEnviar,
   onGuardarBorrador,
   onCancelar,
+  inicial = null,
+  guardando = false,
+  camposError = [],
 }: CanalizacionesFormProps) {
   const [step, setStep] = useState<CanalizacionStep>('paso1')
-  const [alumnoId, setAlumnoId] = useState('')
-  const [asignatura, setAsignatura] = useState('')
-  const [afecta, setAfecta] = useState<AfectaAprendizaje>(null)
-  const [manifestaciones, setManifestaciones] = useState<Manifestacion[]>(manifestacionesIniciales)
-  const [descripcion, setDescripcion] = useState('')
-  const [motivo, setMotivo] = useState('')
-  const [prioridad, setPrioridad] = useState<PrioridadId>(null)
+  const [alumnoId, setAlumnoId] = useState(inicial?.alumnoId ? String(inicial.alumnoId) : '')
+  const [asignatura, setAsignatura] = useState(inicial?.asignatura ?? '')
+  const [afecta, setAfecta] = useState<AfectaAprendizaje>(
+    inicial?.afectaAprendizaje === true ? 'si' : inicial?.afectaAprendizaje === false ? 'no' : null
+  )
+  const [manifestaciones, setManifestaciones] = useState<Manifestacion[]>(() =>
+    manifestacionesIniciales.map((m) => ({ ...m, checked: inicial ? inicial.manifestaciones.includes(m.id) : m.checked }))
+  )
+  const [descripcion, setDescripcion] = useState(inicial?.descripcion ?? '')
+  const [motivo, setMotivo] = useState(inicial?.motivo ?? '')
+  const [prioridad, setPrioridad] = useState<PrioridadId>(inicial?.prioridad ?? null)
   const [errores, setErrores] = useState<string[]>([])
+  const conError = (campo: string) => camposError.includes(campo)
+  const marcoError = (campo: string) => (conError(campo) ? ' ring-2 ring-[#C62828] border-[#C62828]' : '')
+
+  const datosBorrador = (): CanalizacionBorrador => ({
+    alumnoId: alumnoId ? Number(alumnoId) : null,
+    asignatura: asignatura.trim(),
+    afectaAprendizaje: afecta === null ? null : afecta === 'si',
+    manifestaciones: manifestaciones.filter((m) => m.checked).map((m) => m.id),
+    descripcion: descripcion.trim(),
+    motivo: motivo.trim(),
+    prioridad,
+  })
 
   const { header, pasos, seccion1, seccion2, acciones, avisoPrivacidad } = canalizacionContent
 
@@ -65,17 +97,17 @@ export function CanalizacionesForm({
     if (afecta === null) {
       nuevosErrores.push('Indique si la situación afecta el aprendizaje.')
     }
-    if (descripcion.trim().length === 0) {
+    if (afecta === 'si' && descripcion.trim().length === 0) {
       nuevosErrores.push('La descripción de la situación observada es obligatoria.')
     }
-    if (motivo.trim().length === 0) {
+    if (afecta === 'si' && motivo.trim().length === 0) {
       nuevosErrores.push('El motivo de la canalización es obligatorio.')
     }
-    if (prioridad === null) {
+    if (afecta === 'si' && prioridad === null) {
       nuevosErrores.push('Debe seleccionar un nivel de prioridad.')
     }
     setErrores(nuevosErrores)
-    if (nuevosErrores.length === 0 && prioridad !== null) {
+    if (nuevosErrores.length === 0) {
       const datos: CanalizacionEnvio = {
         alumnoId: Number(alumnoId),
         asignatura: asignatura.trim(),
@@ -99,7 +131,6 @@ export function CanalizacionesForm({
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Encabezado institucional */}
       <section className="rounded-2xl bg-[var(--sa-field)] p-7 md:p-8">
         <div className="flex flex-col gap-3">
           <span className="inline-flex w-fit items-center gap-2 rounded-full bg-[var(--sa-pill)] px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-[var(--color-forest)] shadow-[var(--shadow-sm)]">
@@ -115,7 +146,6 @@ export function CanalizacionesForm({
         </div>
       </section>
 
-      {/* Indicador de pasos */}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <StepCard
           activo={step === 'paso1'}
@@ -135,7 +165,6 @@ export function CanalizacionesForm({
 
       {(
         <>
-          {/* Sección 1 */}
           <section className="rounded-2xl bg-[var(--sa-card)] p-7 shadow-[var(--shadow-sm)] md:p-8">
             <div className="flex items-center gap-3">
               <Icon name={seccion1.icon} size={20} color="var(--color-forest)" />
@@ -150,7 +179,7 @@ export function CanalizacionesForm({
                     {seccion1.alumnoTag}
                   </span>
                 </div>
-                <div className="flex min-h-[52px] items-center gap-2 rounded-xl border border-[var(--sa-input-border)] bg-[var(--sa-card)] px-3 shadow-[var(--shadow-sm)]">
+ <div className={"flex min-h-[52px] items-center gap-2 rounded-xl border border-[var(--sa-input-border)] bg-[var(--sa-card)] px-3 shadow-[var(--shadow-sm)]" + marcoError('studentId')}>
                   <Icon name="users" size={18} color="var(--sa-accent)" />
                   <select
                     aria-label={seccion1.alumnoLabel}
@@ -175,7 +204,7 @@ export function CanalizacionesForm({
                     {seccion1.asignaturaTag}
                   </span>
                 </div>
-                <div className="flex min-h-[52px] items-center gap-2 rounded-xl border border-[var(--sa-input-border)] bg-[var(--sa-card)] px-3 shadow-[var(--shadow-sm)]">
+                <div className={"flex min-h-[52px] items-center gap-2 rounded-xl border border-[var(--sa-input-border)] bg-[var(--sa-card)] px-3 shadow-[var(--shadow-sm)]" + marcoError('teacherSubject')}>
                   <Icon name="book-open" size={18} color="var(--sa-accent)" />
                   <input
                     aria-label={seccion1.asignaturaLabel}
@@ -202,7 +231,6 @@ export function CanalizacionesForm({
             </div>
           </section>
 
-          {/* Sección 2 */}
           <section className="rounded-2xl bg-[var(--sa-card)] p-7 shadow-[var(--shadow-sm)] md:p-8">
             <div className="flex items-center gap-3">
               <Icon name={seccion2.icon} size={20} color="var(--color-forest)" />
@@ -252,15 +280,16 @@ export function CanalizacionesForm({
 
             <div className="mt-6">
               <label htmlFor="descripcion" className="text-base font-bold">
-                {seccion2.descripcionLabel} <span className="text-[#C62828]">*</span>
+                {seccion2.descripcionLabel} {afecta === 'si' ? <span className="text-[#C62828]">*</span> : null}
               </label>
               <textarea
                 id="descripcion"
                 value={descripcion}
                 onChange={(e) => setDescripcion(e.target.value)}
-                className="mt-2 min-h-[140px] w-full resize-y rounded-xl border border-[var(--sa-input-border)] bg-[var(--sa-field)] px-4 py-3 text-base leading-relaxed text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sa-accent)]"
+                className={"mt-2 min-h-[140px] w-full" + marcoError('situationDescription') + "  resize-y rounded-xl border border-[var(--sa-input-border)] bg-[var(--sa-field)] px-4 py-3 text-base leading-relaxed text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sa-accent)]"}
                 maxLength={seccion2.maxCaracteres}
-                aria-required="true"
+                aria-required={afecta === 'si'}
+                aria-invalid={conError('situationDescription') || undefined}
               />
               <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <span className="text-base text-[var(--sa-muted)]">
@@ -274,15 +303,16 @@ export function CanalizacionesForm({
 
             <div className="mt-6">
               <label htmlFor="motivo" className="text-base font-bold">
-                {seccion2.motivoLabel} <span className="text-[#C62828]">*</span>
+                {seccion2.motivoLabel} {afecta === 'si' ? <span className="text-[#C62828]">*</span> : null}
               </label>
               <textarea
                 id="motivo"
                 value={motivo}
                 onChange={(e) => setMotivo(e.target.value)}
-                className="mt-2 min-h-[100px] w-full resize-y rounded-xl border border-[var(--sa-input-border)] bg-[var(--sa-field)] px-4 py-3 text-base leading-relaxed text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sa-accent)]"
+                className={"mt-2 min-h-[100px] w-full" + marcoError('reasonForReferral') + "  resize-y rounded-xl border border-[var(--sa-input-border)] bg-[var(--sa-field)] px-4 py-3 text-base leading-relaxed text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sa-accent)]"}
                 maxLength={seccion2.maxCaracteres}
-                aria-required="true"
+                aria-required={afecta === 'si'}
+                aria-invalid={conError('reasonForReferral') || undefined}
               />
               <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <span className="text-base text-[var(--sa-muted)]">
@@ -296,7 +326,7 @@ export function CanalizacionesForm({
 
             <fieldset className="mt-6">
               <legend className="text-base font-bold">
-                {seccion2.prioridadTitulo} <span className="text-[#C62828]">*</span>
+                {seccion2.prioridadTitulo} {afecta === 'si' ? <span className="text-[#C62828]">*</span> : null}
               </legend>
               <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
                 {prioridades.map((p) => (
@@ -326,7 +356,6 @@ export function CanalizacionesForm({
         </>
       )}
 
-      {/* Barra de acciones */}
       <section className="rounded-2xl bg-[var(--sa-card)] p-4 shadow-[var(--shadow-sm)] md:p-5">
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
           <button
@@ -338,11 +367,19 @@ export function CanalizacionesForm({
           </button>
           <button
             type="button"
-            onClick={onGuardarBorrador}
+            onClick={() => {
+              if (!alumnoId) {
+                setErrores(['Para guardar el borrador seleccione al alumno.'])
+                return
+              }
+              setErrores([])
+              onGuardarBorrador?.(datosBorrador())
+            }}
+            disabled={guardando}
             className="inline-flex min-h-[56px] items-center justify-center gap-2 rounded-xl border border-[var(--sa-border)] bg-[var(--sa-field)] px-5 text-base font-bold hover:brightness-95 md:order-2"
           >
             <Icon name="bookmark" size={18} color="currentColor" />
-            {acciones.guardar}
+            {guardando ? 'Guardando…' : acciones.guardar}
           </button>
           <button
             type="button"
@@ -356,7 +393,6 @@ export function CanalizacionesForm({
         </div>
       </section>
 
-      {/* Aviso de privacidad */}
       <div className="flex flex-col gap-2 px-1 text-[11px] text-[var(--sa-muted)] sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-center gap-2">
           <Icon name={avisoPrivacidad.icon} size={14} color="currentColor" />

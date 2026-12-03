@@ -1,14 +1,5 @@
 export type CanalizacionStep = 'paso1' | 'paso2'
 
-export interface CanalizacionAlumno {
-  nombre: string
-  matricula: string
-  grupo: string
-  asignatura: string
-  docente: string
-  turno: string
-}
-
 export type AfectaAprendizaje = 'si' | 'no' | null
 
 export type ManifestacionId =
@@ -31,13 +22,4 @@ export interface Prioridad {
   title: string
   description: string
   icon: string
-}
-
-export interface CanalizacionFormData {
-  afectaAprendizaje: AfectaAprendizaje
-  manifestaciones: Manifestacion[]
-  descripcion: string
-  prioridad: PrioridadId
-  draftSaved: boolean
-  enviado: boolean
 }

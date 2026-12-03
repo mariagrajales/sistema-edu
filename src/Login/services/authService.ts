@@ -1,4 +1,4 @@
-import { ApiError, SESSION_STORAGE_KEY } from '../../utils/services/apiClient'
+import { ApiError, SESSION_STORAGE_KEY, leerToken } from '../../utils/services/apiClient'
 import { usersApi } from '../../utils/services/sigeanApi'
 import { mockSignIn } from './mockAuth'
 import type { AuthCredentials, AuthSession, AuthValidationErrors, UserRole } from '../types/auth'
@@ -30,8 +30,9 @@ export function rutaInicioPorRol(role: UserRole): string {
     case 'PSYCHOLOGIST':
       return '#dashboard'
     case 'TEACHER':
-    case 'PREFECT':
       return '#maestros'
+    case 'PREFECT':
+      return '#prefectura'
   }
 }
 
@@ -80,13 +81,35 @@ export async function signIn(
       fullName: respuesta.user.fullName ?? respuesta.user.username,
       role: respuesta.user.role,
       teacherId: respuesta.user.teacherId,
+      mustChangePassword: respuesta.user.mustChangePassword === true,
     },
   }
 }
 
-export async function signOut(options: { signal?: AbortSignal } = {}): Promise<void> {
-  void options
-  clearSession()
+export async function signOut(): Promise<void> {
+  try {
+    if (leerToken()) await usersApi.logout()
+  } catch {
+    void 0
+  } finally {
+    clearSession()
+  }
+}
+
+export function marcarCambioContrasenaRequerido(): void {
+  const raw = window.localStorage.getItem(SESSION_STORAGE_KEY)
+  const storage = raw ? window.localStorage : window.sessionStorage
+  const actual = storage.getItem(SESSION_STORAGE_KEY)
+  if (!actual) return
+  try {
+    const session = JSON.parse(actual) as AuthSession
+    if (session.user.mustChangePassword) return
+    session.user.mustChangePassword = true
+    storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session))
+    window.dispatchEvent(new CustomEvent(SESSION_CHANGED_EVENT))
+  } catch {
+    void 0
+  }
 }
 
 export function saveSession(session: AuthSession, remember: boolean): void {
@@ -126,8 +149,6 @@ export function clearSession(): void {
 export function mapAuthError(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.status) {
-      case 401:
-        return 'Correo o contraseña incorrectos. Verifique sus credenciales.'
       case 429:
         return 'Demasiados intentos fallidos. Espere unos minutos e intente de nuevo.'
       default:
@@ -149,6 +170,7 @@ export function mapAuthError(error: unknown): string {
 }
 
 export function cerrarSesion(): void {
-  clearSession()
-  window.location.hash = '#login'
+  void signOut().finally(() => {
+    window.location.hash = '#login'
+  })
 }

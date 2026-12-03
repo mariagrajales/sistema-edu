@@ -1,13 +1,4 @@
-import type { CanalizacionAlumno, Manifestacion, Prioridad } from '../types'
-
-export const alumnoCanalizacion: CanalizacionAlumno = {
-  nombre: 'Luis Andrés Peralta Grajales',
-  matricula: '02B-VES-001',
-  grupo: '2° B Vespertino',
-  asignatura: 'Español II',
-  docente: 'Prof. Andrés Salazar',
-  turno: 'Turno Vespertino',
-}
+import type { Manifestacion, Prioridad } from '../types'
 
 export const manifestaciones: Manifestacion[] = [
   {
@@ -82,18 +73,16 @@ export const canalizacionContent = {
   seccion1: {
     titulo: '1. Identificación Escolar',
     icon: 'user-cog' as const,
-    alumnoLabel: 'Nombre Completo del Alumno *',
+    alumnoLabel: 'Alumno *',
     alumnoTag: 'Matrícula vinculada',
-    asignaturaLabel: 'Asignatura y Grupo Evaluado *',
-    asignaturaTag: 'Docente asignado',
-    alumnoValue:
-      'Luis Andrés Peralta Grajales — 2° B Vespertino',
-    asignaturaValue:
-      'Español II — Turno Vespertino (Prof. Andrés Salazar)',
+    asignaturaLabel: 'Asignatura',
+    asignaturaTag: 'Opcional',
+    alumnoValue: '',
+    asignaturaValue: 'Ej. Español II',
     info: {
-      titulo: 'Ficha previa: Perfil DUA Nivel 1 activo',
+      titulo: 'Antes de canalizar',
       texto:
-        'El alumno cuenta con adaptaciones vigentes en apoyos visuales y tiempo extendido. Registre si estas adecuaciones siguen respondiendo o si el incidente amerita revaloración clínica.',
+        'Consulte la Ficha DUA del alumno para revisar los apoyos vigentes. Si la situación afecta el desempeño, la descripción, el motivo y la prioridad son obligatorios.',
       icon: 'info' as const,
     },
   },
@@ -101,12 +90,12 @@ export const canalizacionContent = {
     titulo: '2. Factores Observados en Aula',
     icon: 'star' as const,
     preguntaAfecta:
-      '¿Las características del alumno afectan significativamente su aprendizaje o convivencia cotidiana? *',
+      '¿Las características del alumno afectan significativamente su aprendizaje o convivencia cotidiana?',
     siLabel: 'SÍ, AFECTA EL DESEMPEÑO',
     noLabel: 'NO, ES PREVENTIVO',
     manifestacionesTitulo: 'Manifestaciones o barreras para el aprendizaje identificadas:',
     descripcionLabel:
-      'Describa detalladamente la situación observada en el salón de clases y qué apoyos brindó: *',
+      'Describa detalladamente la situación observada en el salón de clases y qué apoyos brindó:',
     descripcionPlaceholder:
       'Durante la actividad grupal de hoy, el alumno mostró signos de saturación por el ruido circundante: cubrió sus oídos y dejó de responder a las preguntas del equipo. Se le ofreció trasladarse al rincón de calma del aula y utilizar sus protectores auditivos de atenuación, logrando estabilizarse tras 15 minutos, aunque no retomó la lectura colectiva.',
     ayudaRedaccion: 'Redacción objetiva y libre de juicios de valor.',

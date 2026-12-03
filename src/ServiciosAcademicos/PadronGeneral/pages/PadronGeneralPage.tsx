@@ -1,135 +1,253 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Icon } from '../../../utils/atoms/Icon'
-import { roles } from '../../../Portal/shared/constants/roles'
-import type { SidebarKey } from '../../../Portal/shared/types'
-import { ServiciosAcademicosTemplate } from '../../shared/templates/ServiciosAcademicosTemplate'
-import { rutaAccion } from '../../shared/constants/rutas'
-import { PaginacionPadron } from '../molecules/PaginacionPadron'
-import { EncabezadoPadron } from '../organisms/EncabezadoPadron'
-import { FiltrosPadron } from '../organisms/FiltrosPadron'
-import { ListaEstudiantes } from '../organisms/ListaEstudiantes'
-import { calcularKpis, claveGrupo } from '../constants/padronData'
-import { dialogoTransferencia } from '../constants/padronContent'
-import { usePadronFiltros } from '../hooks/usePadronFiltros'
-import { useTransferenciasSEE } from '../hooks/useTransferenciasSEE'
-import { useEstudiantesPadron } from '../../shared/hooks/useEstudiantesPadron'
-import { filtrosPadron } from '../constants/padronContent'
-import type { DestinoModulo, Estudiante } from '../types'
+import { useMemo, useState } from 'react'
+import { PaginaRol } from '../../../Portal/shared/templates/PaginaRol'
+import { studentRecordsApi, studentsApi, type ApiShift, type ApiStudentRecord } from '../../../utils/services/sigeanApi'
+import { obtenerCatalogos, etiquetaGrado, etiquetaGrupo, type Catalogos } from '../../../utils/services/catalogosApi'
+import { etiquetasExpediente, etiquetasTurno } from '../../../utils/services/etiquetas'
+import { useAccion, useConsulta } from '../../../utils/ui/useConsulta'
+import { Aviso, Boton, CampoSelect, CampoTexto, Encabezado, EstadoConsulta, Insignia, Metrica, Panel, Tabla } from '../../../utils/ui/componentes'
+
+interface Fila {
+  studentId: number
+  enrollmentNumber: string
+  curp: string | null
+  nombre: string
+  gradeId: number
+  schoolGroupId: number
+  shift: ApiShift | null
+  registro: ApiStudentRecord | null
+}
+
+function acciones(id: number) {
+  const ir = (ruta: string) => () => (window.location.hash = `#servicios-academicos/${ruta}?alumno=${id}`)
+  return (
+    <div className='flex flex-wrap gap-1'>
+      <Boton variante='enlace' onClick={ir('expediente')}>Expediente</Boton>
+      <Boton variante='enlace' onClick={ir('ficha')}>Ficha</Boton>
+      <Boton variante='enlace' onClick={ir('cotejo')}>Cotejo</Boton>
+      <Boton variante='enlace' onClick={ir('etapas')}>Etapas</Boton>
+      <Boton variante='enlace' onClick={ir('transferencias')}>Transferir</Boton>
+    </div>
+  )
+}
 
 export function PadronGeneralPage() {
-  const { estudiantes: estudiantesApi, cargando, error, recargar } = useEstudiantesPadron()
-  const { estudiantes: conTransferencias, estaTransferido } =
-    useTransferenciasSEE(estudiantesApi)
-  const filtros = usePadronFiltros(conTransferencias)
-  const [aviso, setAviso] = useState<string | null>(null)
-  const opcionesGrupo = useMemo(() => {
-    const claves = Array.from(new Set(conTransferencias.map(claveGrupo))).sort()
-    return [
-      { value: '', label: filtrosPadron.gradoTodos },
-      ...claves.map((clave) => ({ value: clave, label: clave })),
-    ]
-  }, [conTransferencias])
+  const catalogos = useConsulta(() => obtenerCatalogos(), [])
+  const [grado, setGrado] = useState('')
+  const [grupo, setGrupo] = useState('')
+  const [turno, setTurno] = useState<ApiShift | ''>('')
+  const [texto, setTexto] = useState('')
+  const [busqueda, setBusqueda] = useState('')
 
-  const kpis = useMemo(() => calcularKpis(conTransferencias), [conTransferencias])
-  const pendientesActivo = filtros.estatus === 'cotejo_pendiente'
+  const alumnos = useConsulta(
+    (signal) =>
+      studentsApi.list(
+        { gradeId: grado ? Number(grado) : undefined, schoolGroupId: grupo ? Number(grupo) : undefined, shift: turno || undefined },
+        signal
+      ),
+    [grado, grupo, turno]
+  )
+  const registros = useConsulta(busqueda ? (signal) => studentRecordsApi.search(busqueda, signal) : null, [busqueda])
 
-  const navegar = (key: SidebarKey) => {
-    const item = roles.servicios_academicos.navItems.find((modulo) => modulo.key === key)
-    window.location.hash = item?.hash ?? '#servicios-academicos/padron'
-  }
-
-  const navegarModulo = (destino: DestinoModulo, estudiante: Estudiante) => {
-    window.location.hash = rutaAccion(destino, estudiante.id)
-  }
-
-  const filtrarPendientes = () => {
-    filtros.setEstatus(pendientesActivo ? '' : 'cotejo_pendiente')
-  }
-
-  const reintentar = () => {
-    void recargar()
-  }
-
-  useEffect(() => {
-    const hash = window.location.hash
-    if (hash.includes('transferencias') && !hash.includes('nueva')) {
-      setAviso('Seleccione un alumno y use «Transferir a SEE»')
+  const filas: Fila[] = useMemo(() => {
+    if (busqueda) {
+      return (registros.datos ?? []).map((r) => ({
+        studentId: r.studentId,
+        enrollmentNumber: r.enrollmentNumber,
+        curp: r.curp,
+        nombre: `${r.firstName} ${r.lastName}`,
+        gradeId: r.gradeId,
+        schoolGroupId: r.schoolGroupId,
+        shift: catalogos.datos?.grupos.find((g) => g.id === r.schoolGroupId)?.shift ?? null,
+        registro: r,
+      }))
     }
-  }, [])
+    return (alumnos.datos ?? [])
+      .map((a) => ({
+        studentId: a.id,
+        enrollmentNumber: a.enrollmentNumber,
+        curp: a.curp,
+        nombre: `${a.firstName} ${a.lastName}`,
+        gradeId: a.gradeId,
+        schoolGroupId: a.schoolGroupId,
+        shift: a.shift,
+        registro: null,
+      }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre))
+  }, [busqueda, registros.datos, alumnos.datos, catalogos.datos])
+
+  const consulta = busqueda ? registros : alumnos
+  const sinCurp = filas.filter((f) => !f.curp).length
 
   return (
-    <ServiciosAcademicosTemplate
-      vista='PADRÓN GENERAL DE ESTUDIANTES'
-      activeKey='padron'
-      onNavigate={navegar}
-      busqueda={filtros.textoBusqueda}
-      onBuscar={filtros.setTexto}
-    >
-      <EncabezadoPadron
-        valores={kpis}
-        pendientesActivo={pendientesActivo}
-        onFiltrarPendientes={filtrarPendientes}
+    <PaginaRol roleKey='servicios_academicos' vista='PADRÓN GENERAL DE ESTUDIANTES' activeKey='padron'>
+      <Encabezado
+        titulo='Padrón general'
+        icono='users'
+        descripcion='Alumnos activos. Busca por nombre, CURP o matrícula para ver el estado de su expediente.'
+        acciones={
+          <Boton icono='plus' onClick={() => (window.location.hash = '#servicios-academicos/alta')}>
+            Alta de estudiante
+          </Boton>
+        }
       />
-
-      <FiltrosPadron
-        texto={filtros.textoBusqueda}
-        grado={filtros.grado}
-        estatus={filtros.estatus}
-        onTexto={filtros.setTexto}
-        onGrado={filtros.setGrado}
-        onEstatus={filtros.setEstatus}
-        opciones={opcionesGrupo}
-        onAlta={() => {
-          window.location.hash = '#servicios-academicos/alta'
-        }}
-      />
-
-      {aviso ? (
-        <div
-          role='status'
-          className='flex w-full min-w-0 items-start justify-between gap-3 rounded-xl border border-[var(--sa-border)] bg-[var(--sa-menta-soft)] px-4 py-3 text-[13px] font-semibold text-[var(--sa-on-menta-soft)]'
-        >
-          <span className='flex min-w-0 items-start gap-2'>
-            <Icon name='circle-check' size={17} color='currentColor' className='mt-0.5 shrink-0' />
-            {aviso}
-          </span>
-          <button
-            type='button'
-            onClick={() => setAviso(null)}
-            aria-label={dialogoTransferencia.ariaCerrarAviso}
-            className='inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--sa-card)]'
-          >
-            <Icon name='x' size={14} color='currentColor' />
-          </button>
-        </div>
-      ) : null}
-
-      <ListaEstudiantes
-        cargando={cargando}
-        error={error}
-        visibles={filtros.visibles}
-        onReintentar={reintentar}
-        onLimpiar={filtros.limpiar}
-        onNavegar={navegarModulo}
-        onTransferir={(estudiante) => {
-          window.location.hash = rutaAccion('transferencias', estudiante.id)
-        }}
-        estaTransferido={estaTransferido}
-      />
-
-      {!cargando && !error && filtros.visibles.length > 0 ? (
-        <PaginacionPadron
-          pagina={filtros.pagina}
-          totalPaginas={filtros.totalPaginas}
-          desde={filtros.desde}
-          hasta={filtros.hasta}
-          total={filtros.total}
-          filtrados={filtros.filtrados.length}
-          onPagina={filtros.irPagina}
+      <div className='grid grid-cols-1 gap-3 md:grid-cols-3'>
+        <Metrica etiqueta={busqueda ? 'Resultados' : 'Alumnos'} valor={consulta.cargando ? '…' : filas.length} icono='users' />
+        <Metrica etiqueta='Sin CURP' valor={consulta.cargando ? '…' : sinCurp} icono='id-card' />
+        <Metrica
+          etiqueta='Expedientes incompletos'
+          valor={busqueda && !consulta.cargando ? filas.filter((f) => f.registro?.recordStatus === 'INCOMPLETE').length : '—'}
+          icono='folder'
         />
-      ) : null}
+      </div>
+      <Panel>
+        <form
+          className='grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto]'
+          onSubmit={(e) => {
+            e.preventDefault()
+            setBusqueda(texto.trim())
+          }}
+        >
+          <CampoTexto etiqueta='Buscar expediente' placeholder='Nombre, CURP o matrícula' value={texto} onChange={(e) => setTexto(e.target.value)} />
+          <CampoSelect etiqueta='Grado' value={grado} disabled={Boolean(busqueda)} onChange={(e) => setGrado(e.target.value)}>
+            <option value=''>Todos</option>
+            {(catalogos.datos?.grados ?? []).map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.gradeNumber}°
+              </option>
+            ))}
+          </CampoSelect>
+          <CampoSelect etiqueta='Grupo' value={grupo} disabled={Boolean(busqueda)} onChange={(e) => setGrupo(e.target.value)}>
+            <option value=''>Todos</option>
+            {(catalogos.datos?.grupos ?? [])
+              .filter((g) => !turno || g.shift === turno)
+              .map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.letter}
+                </option>
+              ))}
+          </CampoSelect>
+          <CampoSelect etiqueta='Turno' value={turno} disabled={Boolean(busqueda)} onChange={(e) => setTurno(e.target.value as ApiShift | '')}>
+            <option value=''>Todos</option>
+            <option value='MORNING'>{etiquetasTurno.MORNING}</option>
+            <option value='AFTERNOON'>{etiquetasTurno.AFTERNOON}</option>
+          </CampoSelect>
+          <div className='flex items-end gap-2'>
+            <Boton type='submit' icono='search'>
+              Buscar
+            </Boton>
+            {busqueda ? (
+              <Boton
+                variante='secundario'
+                onClick={() => {
+                  setTexto('')
+                  setBusqueda('')
+                }}
+              >
+                Ver todos
+              </Boton>
+            ) : null}
+          </div>
+        </form>
+      </Panel>
+      <Panel titulo={busqueda ? `Resultados para “${busqueda}”` : 'Alumnos'}>
+        <EstadoConsulta cargando={consulta.cargando} error={consulta.error} onReintentar={consulta.recargar} />
+        {!consulta.cargando && !consulta.error && catalogos.datos ? (
+          <TablaPadron filas={filas} catalogos={catalogos.datos} conExpediente={Boolean(busqueda)} onCambio={consulta.recargar} />
+        ) : null}
+      </Panel>
+    </PaginaRol>
+  )
+}
 
+function TablaPadron({ filas, catalogos, conExpediente, onCambio }: { filas: Fila[]; catalogos: Catalogos; conExpediente: boolean; onCambio: () => void }) {
+  const [editando, setEditando] = useState<Fila | null>(null)
+  return (
+    <>
+      {editando ? <EditarAlumno fila={editando} onCerrar={() => setEditando(null)} onGuardado={() => { setEditando(null); onCambio() }} /> : null}
+      <Tabla
+        columnas={[
+          { titulo: 'Matrícula', celda: (f: Fila) => f.enrollmentNumber },
+          { titulo: 'Alumno', celda: (f: Fila) => <span className='font-bold'>{f.nombre}</span> },
+          { titulo: 'CURP', celda: (f: Fila) => f.curp ?? <Insignia tono='ambar'>Sin CURP</Insignia> },
+          { titulo: 'Grupo', celda: (f: Fila) => `${etiquetaGrado(catalogos, f.gradeId)} ${etiquetaGrupo(catalogos, f.schoolGroupId)}` },
+          { titulo: 'Turno', celda: (f: Fila) => (f.shift ? etiquetasTurno[f.shift] : '—') },
+          ...(conExpediente
+            ? [
+                { titulo: 'Documentos', celda: (f: Fila) => (f.registro ? `${f.registro.validatedDocuments} / ${f.registro.requiredDocuments}` : '—') },
+                {
+                  titulo: 'Expediente',
+                  celda: (f: Fila) =>
+                    f.registro ? (
+                      <Insignia tono={f.registro.recordStatus === 'COMPLETE' ? 'verde' : 'ambar'}>{etiquetasExpediente[f.registro.recordStatus]}</Insignia>
+                    ) : (
+                      '—'
+                    ),
+                },
+              ]
+            : []),
+          {
+            titulo: 'Acciones',
+            celda: (f: Fila) => (
+              <div className='flex flex-col gap-1'>
+                {acciones(f.studentId)}
+                <Boton variante='enlace' className='w-fit' onClick={() => setEditando(f)}>
+                  Turno / CURP
+                </Boton>
+              </div>
+            ),
+          },
+        ]}
+        filas={filas}
+        clave={(f) => f.studentId}
+        vacio='No hay alumnos que coincidan.'
+      />
+    </>
+  )
+}
 
-    </ServiciosAcademicosTemplate>
+function EditarAlumno({ fila, onCerrar, onGuardado }: { fila: Fila; onCerrar: () => void; onGuardado: () => void }) {
+  const [turno, setTurno] = useState<ApiShift>(fila.shift ?? 'MORNING')
+  const [curp, setCurp] = useState(fila.curp ?? '')
+  const accionTurno = useAccion()
+  const accionCurp = useAccion()
+  return (
+    <div className='mb-4 grid grid-cols-1 gap-4 rounded-xl border border-[var(--sa-border)] bg-[var(--sa-field)] p-4 md:grid-cols-2'>
+      <p className='font-extrabold md:col-span-2'>{fila.nombre}</p>
+      <div className='flex flex-col gap-2'>
+        <CampoSelect etiqueta='Turno' value={turno} error={accionTurno.tieneError('shift')} onChange={(e) => setTurno(e.target.value as ApiShift)}>
+          <option value='MORNING'>{etiquetasTurno.MORNING}</option>
+          <option value='AFTERNOON'>{etiquetasTurno.AFTERNOON}</option>
+        </CampoSelect>
+        <Aviso tono='error'>{accionTurno.error}</Aviso>
+        <Boton
+          variante='secundario'
+          cargando={accionTurno.enviando}
+          className='w-fit'
+          onClick={async () => {
+            if (await accionTurno.ejecutar(() => studentsApi.changeShift(fila.studentId, turno))) onGuardado()
+          }}
+        >
+          Cambiar turno
+        </Boton>
+      </div>
+      <div className='flex flex-col gap-2'>
+        <CampoTexto etiqueta='CURP' maxLength={18} value={curp} error={accionCurp.tieneError('curp')} onChange={(e) => setCurp(e.target.value.toUpperCase().replace(/\s/g, ''))} />
+        <Aviso tono='error'>{accionCurp.error}</Aviso>
+        <Boton
+          variante='secundario'
+          cargando={accionCurp.enviando}
+          className='w-fit'
+          onClick={async () => {
+            if (!curp.trim()) return accionCurp.marcarError('Escribe la CURP.', ['curp'])
+            if (await accionCurp.ejecutar(() => studentsApi.assignCurp(fila.studentId, curp.trim()))) onGuardado()
+          }}
+        >
+          Guardar CURP
+        </Boton>
+      </div>
+      <Boton variante='enlace' className='w-fit' onClick={onCerrar}>
+        Cerrar
+      </Boton>
+    </div>
   )
 }

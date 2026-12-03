@@ -2,6 +2,7 @@ import { Icon } from '../../../utils/atoms/Icon'
 import { SegmentedControl } from '../atoms/SegmentedControl'
 import { Avatar } from '../atoms/Avatar'
 import { getSession } from '../../../Login/services/authService'
+import { ControlTamanoTexto, EnlaceCambiarContrasena, SelectorCiclo } from '../../../utils/ui/Preferencias'
 import { topBarContent } from '../constants/navigation'
 import type { ThemeMode } from '../../../utils/hooks/useTheme'
 
@@ -52,6 +53,10 @@ export function TopBar({ onOpenSidebar, theme, onChangeTheme }: TopBarProps) {
         options={options}
         onToggle={handleToggle}
       />
+
+      <SelectorCiclo />
+      <ControlTamanoTexto />
+      <EnlaceCambiarContrasena />
 
       <div className="ml-auto flex items-center gap-3">
         <div className="hidden flex-col text-right sm:flex">

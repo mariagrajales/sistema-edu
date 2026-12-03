@@ -1,5 +1,5 @@
 import { getSession } from '../../../Login/services/authService'
-import { escuela } from '../constants/escuela'
+import { ControlTamanoTexto, EnlaceCambiarContrasena, SelectorCiclo } from '../../../utils/ui/Preferencias'
 import { Icon } from '../../../utils/atoms/Icon'
 import { roles } from '../constants/roles'
 import type { RoleKey } from '../types'
@@ -66,11 +66,9 @@ export function TopBarSEE({
         </div>
       ) : null}
 
-      <span className='inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border border-[var(--sa-border)] bg-[var(--sa-card)] px-3 text-[12px] font-semibold'>
-        <Icon name='calendar' size={16} color='var(--sa-muted)' className='shrink-0' />
-        Ciclo {escuela.ciclo}
-        <Icon name='chevron-down' size={14} color='var(--sa-muted)' className='shrink-0' />
-      </span>
+      <SelectorCiclo />
+
+      <ControlTamanoTexto />
 
       <button
         type='button'
@@ -81,6 +79,8 @@ export function TopBarSEE({
         <Icon name={isDark ? 'sun' : 'moon'} size={16} color='currentColor' className='shrink-0' />
         {isDark ? 'Modo claro' : 'Modo oscuro'}
       </button>
+
+      <EnlaceCambiarContrasena />
 
       <div className='ml-auto flex min-w-0 items-center gap-2'>
         <div className='hidden min-w-0 text-right sm:block'>

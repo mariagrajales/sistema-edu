@@ -15,6 +15,7 @@ export interface AuthUser {
   fullName: string
   role: UserRole
   teacherId: number | null
+  mustChangePassword: boolean
 }
 
 export interface AuthSession {

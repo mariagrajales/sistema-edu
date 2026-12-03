@@ -1,143 +1,141 @@
-import { AdministradorTemplate } from '../../shared/templates/AdministradorTemplate'
-import { DatosPersonalesForm, type DatosPersonales } from '../molecules/DatosPersonalesForm'
-import { CredencialesSeguridadForm, generarPassword } from '../molecules/CredencialesSeguridadForm'
-import { RolAsignacion } from '../molecules/RolAsignacion'
-import { PlantelGradosForm } from '../molecules/PlantelGradosForm'
-import { Icon } from '../../../utils/atoms/Icon'
-import { useAdminNavigation } from '../../shared/hooks/useAdminNavigation'
-import { useEffect, useState } from 'react'
-import { teachersApi, usersApi, type ApiRole, type ApiTeacher } from '../../../utils/services/sigeanApi'
-import { mapAuthError } from '../../../Login/services/authService'
-import type { RolColaborador } from '../constants/roles'
+import { useState } from 'react'
+import { PaginaRol } from '../../../Portal/shared/templates/PaginaRol'
+import { teachersApi, usersApi, type ApiRole } from '../../../utils/services/sigeanApi'
+import { etiquetasRol } from '../../../utils/services/etiquetas'
+import { useAccion, useConsulta } from '../../../utils/ui/useConsulta'
+import { Aviso, Boton, CampoSelect, CampoTexto, Encabezado, Panel } from '../../../utils/ui/componentes'
 
-const rolesApi: Record<Exclude<RolColaborador, ''>, ApiRole> = {
-  maestro: 'TEACHER',
-  prefecto: 'PREFECT',
-  psicologo: 'PSYCHOLOGIST',
-  servicios: 'ACADEMIC_SERVICES',
+function generarPassword(): string {
+  const caracteres = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%*'
+  const valores = new Uint32Array(14)
+  crypto.getRandomValues(valores)
+  return Array.from(valores, (v) => caracteres[v % caracteres.length]).join('')
 }
 
-const datosIniciales: DatosPersonales = { nombres: '', primerApellido: '', segundoApellido: '' }
-
 export function AltaColaboradorPage() {
-  const [rolSeleccionado, setRolSeleccionado] = useState<RolColaborador>('')
-  const [datos, setDatos] = useState<DatosPersonales>(datosIniciales)
+  const docentes = useConsulta((signal) => teachersApi.list(signal), [])
+  const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState(generarPassword)
+  const [role, setRole] = useState<ApiRole | ''>('')
   const [teacherId, setTeacherId] = useState('')
-  const [docentes, setDocentes] = useState<ApiTeacher[]>([])
-  const [cargandoDocentes, setCargandoDocentes] = useState(true)
-  const [errorDocentes, setErrorDocentes] = useState<string | null>(null)
-  const [enviando, setEnviando] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [exito, setExito] = useState<string | null>(null)
-  const navegar = useAdminNavigation()
-  const volver = () => { window.location.hash = '#administrador/directorio' }
+  const accion = useAccion()
 
-  useEffect(() => {
-    const controller = new AbortController()
-    teachersApi
-      .list(controller.signal)
-      .then(setDocentes)
-      .catch((err) => {
-        if (!controller.signal.aborted) setErrorDocentes(mapAuthError(err))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setCargandoDocentes(false)
-      })
-    return () => controller.abort()
-  }, [])
-
-  const crearCuenta = async () => {
-    setError(null)
-    setExito(null)
+  const crear = async () => {
     const correo = email.trim().toLowerCase()
-    const fullName = [datos.nombres, datos.primerApellido, datos.segundoApellido].map((v) => v.trim()).filter(Boolean).join(' ')
-    if (!datos.nombres.trim() || !datos.primerApellido.trim()) return setError('Capture el nombre y el primer apellido.')
-    if (!/^[^\s@]+@[^\s@]+$/.test(correo)) return setError('Capture un correo válido.')
-    if (password.length < 8) return setError('La contraseña debe tener al menos 8 caracteres.')
-    if (!rolSeleccionado) return setError('Seleccione un rol institucional.')
-    const role = rolesApi[rolSeleccionado]
-    if (role === 'TEACHER' && !teacherId) return setError('Seleccione el docente vinculado.')
-    setEnviando(true)
-    try {
-      const usuario = await usersApi.register({
-        username: correo.split('@')[0],
+    const usuario = (username.trim() || correo.split('@')[0]).toLowerCase()
+    const faltan = [
+      !fullName.trim() && 'fullName',
+      !correo && 'email',
+      !usuario && 'username',
+      !password && 'password',
+      !role && 'role',
+      role === 'TEACHER' && !teacherId && 'teacherId',
+    ].filter(Boolean) as string[]
+    if (faltan.length) return accion.marcarError('Falta llenar los campos marcados.', faltan)
+    if (password.length < 8) return accion.marcarError('La contraseña debe tener al menos 8 caracteres.', ['password'])
+    const creado = await accion.ejecutar(() =>
+      usersApi.register({
+        username: usuario,
         email: correo,
-        fullName,
+        fullName: fullName.trim(),
         password,
-        role,
+        role: role as ApiRole,
         teacherId: role === 'TEACHER' ? Number(teacherId) : null,
       })
-      setExito(`Cuenta creada para ${usuario.fullName ?? usuario.username} (${usuario.email}).`)
-      setDatos(datosIniciales)
+    )
+    if (creado) {
+      accion.setExito(`Cuenta creada para ${creado.fullName ?? creado.username} (${creado.email}). Contraseña inicial: ${password}`)
+      setFullName('')
       setEmail('')
-      setPassword(generarPassword())
+      setUsername('')
+      setRole('')
       setTeacherId('')
-      setRolSeleccionado('')
-    } catch (err) {
-      setError(mapAuthError(err))
-    } finally {
-      setEnviando(false)
+      setPassword(generarPassword())
     }
   }
 
   return (
-    <AdministradorTemplate vista='ALTA DE COLABORADOR' activeKey='directorio' onNavigate={navegar} busqueda='' onBuscar={() => {}} mostrarBusqueda={false}>
-      <div className='mx-auto flex min-w-0 w-full max-w-[1000px] flex-col gap-6 px-4 py-6 text-base leading-normal sm:px-6 lg:px-8'>
-        <div className='flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--sa-border)] bg-[var(--sa-card)] px-4 py-4 shadow-sm sm:px-5'>
-          <div className='min-w-0'>
-            <h1 className='text-2xl leading-tight font-extrabold text-[var(--sa-title)] sm:text-3xl'>Registro y Alta Integral de Colaborador Institucional</h1>
-            <p className='mt-2 max-w-[100ch] text-sm leading-relaxed text-[var(--sa-muted)]'>Cree el perfil institucional, genere credenciales seguras de acceso y configure la gobernanza de permisos clínicos y pedagógicos con estricta observancia a las leyes LGDNNA y FERPA</p>
+    <PaginaRol roleKey='administrador' vista='CREAR CUENTA' activeKey='directorio'>
+      <Encabezado
+        titulo='Crear cuenta'
+        icono='user-cog'
+        descripcion='Para un maestro: primero regístralo en Docentes y Grupos, asígnale sus grupos y después crea aquí su cuenta.'
+        acciones={
+          <Boton variante='secundario' icono='arrow-left' onClick={() => (window.location.hash = '#administrador/directorio')}>
+            Volver al directorio
+          </Boton>
+        }
+      />
+      <Panel>
+        <form
+          className='grid grid-cols-1 gap-4 md:grid-cols-2'
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault()
+            void crear()
+          }}
+        >
+          <CampoTexto etiqueta='Nombre completo' requerido value={fullName} error={accion.tieneError('fullName')} onChange={(e) => setFullName(e.target.value)} />
+          <CampoTexto etiqueta='Correo' type='email' requerido value={email} error={accion.tieneError('email')} onChange={(e) => setEmail(e.target.value)} />
+          <CampoTexto
+            etiqueta='Usuario'
+            requerido
+            placeholder={email.includes('@') ? email.split('@')[0].toLowerCase() : ''}
+            ayuda='Si lo dejas vacío se usa la parte del correo antes de la @.'
+            value={username}
+            error={accion.tieneError('username')}
+            onChange={(e) => setUsername(e.target.value)}
+          />
+          <div className='flex items-end gap-2'>
+            <CampoTexto
+              className='flex-1'
+              etiqueta='Contraseña inicial'
+              requerido
+              autoComplete='off'
+              value={password}
+              error={accion.tieneError('password')}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <Boton variante='secundario' icono='refresh' onClick={() => setPassword(generarPassword())}>
+              Generar
+            </Boton>
           </div>
-          <div className='flex flex-wrap items-center gap-2'>
-            <span className='rounded-full bg-[color-mix(in_srgb,var(--color-forest)_20%,transparent)] px-3 py-1 text-[10px] font-bold text-[var(--color-forest)]'>REGISTRO ACTIVO DE SISTEMA</span>
-            <button type='button' onClick={volver} className='inline-flex min-h-10 items-center gap-2 rounded-lg border border-[var(--sa-border)] px-4 text-sm font-semibold hover:bg-[var(--sa-field)]'>
-              <Icon name='arrow-left' size={17} />
-              Volver al Directorio
-            </button>
-            <button type='button' onClick={() => void crearCuenta()} disabled={enviando} className='inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[var(--color-forest)] px-3 text-xs font-bold text-[var(--sa-on-accent)] hover:brightness-95 disabled:opacity-60'>
-              <Icon name='save' size={14} />
-              {enviando ? 'Creando cuenta…' : 'Crear Cuenta y Enviar Accesos'}
-            </button>
-          </div>
-        </div>
-        {error ? (
-          <div role='alert' className='rounded-xl border border-[#C62828] bg-[#FFF4F4] px-4 py-3 text-sm font-bold text-[#C62828]'>{error}</div>
-        ) : null}
-        {exito ? (
-          <div role='status' className='rounded-xl border border-[var(--color-forest)] bg-[color-mix(in_srgb,var(--color-forest)_12%,transparent)] px-4 py-3 text-sm font-bold text-[var(--color-forest)]'>{exito}</div>
-        ) : null}
-        <div className='grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2'>
-          <DatosPersonalesForm valores={datos} onCambiar={(campo, valor) => setDatos((previo) => ({ ...previo, [campo]: valor }))} />
-          <CredencialesSeguridadForm email={email} password={password} onEmail={setEmail} onPassword={setPassword} />
-        </div>
-        <RolAsignacion rolSeleccionado={rolSeleccionado} onSelect={setRolSeleccionado} />
-        {rolSeleccionado === 'maestro' ? (
-          <div className='flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--sa-border)] bg-[var(--sa-card)] px-4 py-4 shadow-sm'>
-            <label htmlFor='teacher-id' className='text-sm font-semibold'>Docente Vinculado *</label>
-            <select id='teacher-id' value={teacherId} onChange={(e) => setTeacherId(e.target.value)} disabled={cargandoDocentes || docentes.length === 0} className='h-11 min-w-0 rounded-lg border border-[var(--sa-border)] bg-[var(--sa-card)] px-3 text-sm disabled:opacity-60'>
-              <option value=''>{cargandoDocentes ? 'Cargando docentes…' : docentes.length === 0 ? 'No hay docentes disponibles' : 'Seleccione un docente'}</option>
-              {docentes.map((docente) => (
-                <option key={docente.id} value={docente.id}>{`${docente.lastName} ${docente.firstName}`.trim()}</option>
+          <CampoSelect etiqueta='Rol' requerido value={role} error={accion.tieneError('role')} onChange={(e) => setRole(e.target.value as ApiRole | '')}>
+            <option value=''>Seleccione un rol</option>
+            {(Object.keys(etiquetasRol) as ApiRole[]).map((r) => (
+              <option key={r} value={r}>
+                {etiquetasRol[r]}
+              </option>
+            ))}
+          </CampoSelect>
+          {role === 'TEACHER' ? (
+            <CampoSelect
+              etiqueta='Docente vinculado'
+              requerido
+              value={teacherId}
+              error={accion.tieneError('teacherId')}
+              onChange={(e) => setTeacherId(e.target.value)}
+              ayuda={docentes.error ?? (docentes.datos && docentes.datos.length === 0 ? 'No hay docentes. Regístralos en Docentes y Grupos.' : undefined)}
+            >
+              <option value=''>{docentes.cargando ? 'Cargando docentes…' : 'Seleccione un docente'}</option>
+              {(docentes.datos ?? []).map((d) => (
+                <option key={d.id} value={d.id}>
+                  {`${d.lastName} ${d.firstName}`}
+                </option>
               ))}
-            </select>
-            {errorDocentes ? <span role='alert' className='text-[18px] font-bold text-[#C62828]'>{errorDocentes}</span> : null}
+            </CampoSelect>
+          ) : null}
+          <div className='flex flex-col gap-3 md:col-span-2'>
+            <Aviso tono='error'>{accion.error}</Aviso>
+            <Aviso tono='exito'>{accion.exito}</Aviso>
+            <Boton type='submit' icono='save' cargando={accion.enviando} className='w-fit'>
+              Crear cuenta
+            </Boton>
           </div>
-        ) : null}
-        <PlantelGradosForm />
-        <div className='flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--sa-border)] bg-[var(--sa-card)] px-4 py-4 shadow-sm'>
-          <div className='flex min-w-0 items-start gap-2 text-xs leading-relaxed text-[var(--sa-muted)]'>
-            <Icon name='shield' size={16} className='mt-0.5 shrink-0' />
-            <span>Validación de privacidad y datos personales conforme a lineamientos institucionales. No se almacena información sensible en URL ni logs.</span>
-          </div>
-          <div className='grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap'>
-            <button type='button' onClick={volver} className='inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--sa-border)] px-3 text-xs font-semibold hover:bg-[var(--sa-field)]'>Cancelar y Descartar</button>
-            <button type='button' className='inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--sa-border)] px-3 text-xs font-semibold hover:bg-[var(--sa-field)]'>Guardar como Borrador</button>
-            <button type='button' onClick={() => void crearCuenta()} disabled={enviando} className='inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-forest)] px-3 text-xs font-bold text-[var(--sa-on-accent)] hover:brightness-95 disabled:opacity-60'>Crear Cuenta y Notificar al Colaborador</button>
-          </div>
-        </div>
-      </div>
-    </AdministradorTemplate>
+        </form>
+      </Panel>
+    </PaginaRol>
   )
 }
